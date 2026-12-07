@@ -284,13 +284,13 @@ GitHub 锚点由标题生成：英文转为小写，空格变成连字符，去�
 
 ```html
 <p align="center">
-<a href="https://opc.fish" title="OPC.FISH Project."><picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/YE4IM/readme/main/project/assets/opc-fish-project-signature-dark.svg"><img src="https://raw.githubusercontent.com/YE4IM/readme/main/project/assets/opc-fish-project-signature.svg" alt="OPC.FISH Project" width="720"></picture></a>
+<a href="https://opc.fish" title="OPC.FISH Project."><picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/YE4IM/Readme/main/project/assets/opc-fish-project-signature-dark.svg"><img src="https://raw.githubusercontent.com/YE4IM/Readme/main/project/assets/opc-fish-project-signature.svg" alt="OPC.FISH Project" width="720"></picture></a>
 </p>
 ```
 
 - 若使用仓库内固定署名，仅将上述两处远程 SVG 地址替换为仓库内 `assets/` 目录下对应文件的相对路径（根目录 README 用 `./assets/...`，子目录 README 按实际位置写如 `../../assets/...`），并用 `--signature local` 验证。
 - 中文成稿可以把 alt 写成 `OPC.FISH 项目署名`。
-- 署名图地址跟着 `main`。`YE4IM/readme` 现为公开仓库，未登录即可加载。只要原 `main` 分支及文件路径仍可公开访问，更换默认分支后也可继续使用这些地址。任一 SVG 的既有公开 URL 确认失效时，把两张 SVG 复制进目标仓库并按本节的本地署名方式引用。若某份成稿暂时不能改，仍然保留这块 HTML，并在交付说明中写明图片目前无法在仓库外加载。
+- 署名图地址跟着 `main`。`YE4IM/Readme` 现为公开仓库，未登录即可加载。只要原 `main` 分支及文件路径仍可公开访问，更换默认分支后也可继续使用这些地址。任一 SVG 的既有公开 URL 确认失效时，把两张 SVG 复制进目标仓库并按本节的本地署名方式引用。若某份成稿暂时不能改，仍然保留这块 HTML，并在交付说明中写明图片目前无法在仓库外加载。
 - 署名使用 `<picture>` 和 `prefers-color-scheme: dark`，跟随系统配色。这不一定等于用户在 GitHub 上单独选择的浅色或深色主题，所以不要把署名改成 `#gh-light-mode-only` / `#gh-dark-mode-only`。
 - 在非 GitHub 的预览里，不支持 `<picture>` 的渲染器通常只显示浅色那张署名图；剥离全部 HTML 的渲染器则整块不显示。
 

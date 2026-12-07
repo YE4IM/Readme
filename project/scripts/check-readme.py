@@ -21,11 +21,11 @@ from urllib.parse import quote, unquote, urlsplit
 
 ROOT = Path(__file__).resolve().parents[1]
 REMOTE_LIGHT = (
-    "https://raw.githubusercontent.com/YE4IM/readme/main/project/assets/"
+    "https://raw.githubusercontent.com/YE4IM/Readme/main/project/assets/"
     "opc-fish-project-signature.svg"
 )
 REMOTE_DARK = (
-    "https://raw.githubusercontent.com/YE4IM/readme/main/project/assets/"
+    "https://raw.githubusercontent.com/YE4IM/Readme/main/project/assets/"
     "opc-fish-project-signature-dark.svg"
 )
 PLACEHOLDER = re.compile(r"\{\{([^{}]+)\}\}")
