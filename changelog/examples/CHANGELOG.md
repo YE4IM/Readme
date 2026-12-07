@@ -6,11 +6,11 @@
 
 You can now set an output delimiter for CSV exports.
 
+[Compare unreleased changes](https://example.com/example/compare/v1.9.4...release/1.9)
+
 ### Added
 
 - Choose the delimiter when exporting rows.
-
-[Compare unreleased changes](https://example.com/example/compare/v1.9.4...release/1.9)
 
 ## v1.9.4 - 2026-11-25
 

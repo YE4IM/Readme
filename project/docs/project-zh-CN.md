@@ -22,6 +22,7 @@ Agent 写 README 的工作流程和规范都在 [project-agent-instructions.md](
 | `templates/readme-template.md` | 英文模板。成稿写入目标仓库的 `README.md`。 |
 | `templates/readme-zh-CN-template.md` | 中文模板。成稿写入目标仓库的 `README-zh-CN.md`。 |
 | `scripts/check-readme.py` | 检查一份成稿，并检查两份模板是否仍然对齐。 |
+| `scripts/test-readme-checks.py` | README 检查器与模板的回归测试。 |
 | `assets/` | 署名图片。 |
 | `docs/` | 这对仓库说明。 |
 
@@ -37,9 +38,10 @@ Agent 写 README 的工作流程和规范都在 [project-agent-instructions.md](
 
 ```bash
 python3 scripts/check-readme.py all
+python3 scripts/test-readme-checks.py
 ```
 
-它会检查两份模板、这对 README，以及仓库根目录的 README 成稿（也可在仓库根目录运行 `python3 project/scripts/check-readme.py all`）。运行这项 README 检查需要 Python 3.8 或更高版本。
+第一条命令会检查两份模板、这对 README，以及仓库根目录的 README 成稿，第二条运行回归测试（也可在仓库根目录运行 `python3 project/scripts/check-readme.py all` 与 `python3 project/scripts/test-readme-checks.py`）。运行这些 README 检查需要 Python 3.8 或更高版本。
 
 ## 徽章配色示例
 

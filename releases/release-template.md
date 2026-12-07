@@ -3,7 +3,7 @@ REQUIRED: Release title (separate GitHub field): use the actual release identifi
 Start directly with the English release summary. Do not add a project-name or version-number heading, a date/type line, a previous-release line, "English" / "中文" headings, or in-page language-switch links: the GitHub Release page already shows the title and tag.
 Write the full English notes first, then a --- separator, then the full Chinese notes.
 Keep the opening compact so the summary and any breaking changes stay close.
-Keep compatibility, migration, security, and command versions where they carry verified information. Report copy readiness and publication status separately outside the body. Mark the delivery as a draft if key copy facts are missing. Remove editorial TODOs from publishable copy. Local anchors and official translated docs may use equivalent destinations.
+Keep compatibility, migration, security, and command versions where they carry verified information. Use full absolute URLs (never repository-relative paths) for links and images, except local #anchors; local anchors and official translated docs may use equivalent destinations. Report copy readiness and publication status separately outside the body. Mark the delivery as a draft if key copy facts are missing. Remove editorial TODOs from publishable copy.
 -->
 
 {{RELEASE_SUMMARY}}
@@ -43,7 +43,7 @@ To enable: remove the surrounding comment markers and fill verified items. Other
 OPTIONAL: Highlights visual or demo. Enable only if this release already has a real screenshot, GIF, or verified command output.
 To enable: remove the surrounding comment markers and fill with existing assets or verified output. Otherwise delete this entire block.
 Do not invent or generate a visual, and do not fabricate output or benchmark numbers.
-Use descriptive alt text. Check images and documentation links in the target release preview. If preview is unavailable, prefer verified URLs pinned to the release tag or commit, or verified release attachments.
+Use descriptive alt text. Use a full absolute URL pinned to the release tag or commit, or a verified release attachment URL (never a repository-relative path). Check images and documentation links in the target release preview when available.
 This is not a change category. Keep the heading. Place it after Breaking Changes when that section is present, and before any other change category. Otherwise place it after the summary and any required alert. Enable it in both languages with the same image.
 
 ## Highlights
@@ -173,7 +173,7 @@ To enable: remove the surrounding comment markers and fill verified links. Other
 
 ---
 
-<!-- 必需：GitHub 标题默认用真实发布标识，如 v2.0.0-rc.1。按项目标题惯例保留预发布身份。正文保留兼容、迁移、安全和命令所需的真实版本号。交付说明分列文案状态和发布状态。可发布成稿须清除编辑用 TODO。本页锚点和官方译版文档可使用等价地址。 -->
+<!-- 必需：GitHub 标题默认用真实发布标识，如 v2.0.0-rc.1。按项目标题惯例保留预发布身份。正文保留兼容、迁移、安全和命令所需的真实版本号。除本页 #锚点外，链接和图片必须使用完整绝对 URL（不得使用仓库相对路径）；本页锚点和官方译版文档可使用等价地址。交付说明分列文案状态和发布状态。可发布成稿须清除编辑用 TODO。 -->
 
 {{RELEASE_SUMMARY}}
 
@@ -212,7 +212,7 @@ OPTIONAL: 破坏性变更。仅当本版本确有已在提交、PR 或文档中�
 OPTIONAL: 亮点视觉或演示。仅当本次发布已有真实截图、GIF 或可核实的命令输出时启用。
 启用：去掉包围的注释标记，填入已有素材或已核实的输出。不需要则整块删除。
 不要编造或生成视觉内容，也不要虚构输出或基准数据。
-使用描述性 alt。在目标 Release 预览中核对图片与文档链接；无预览时优先使用固定到该版 Tag 或提交的已核实地址，或该版附件链接。
+使用描述性 alt。图片与文档链接必须使用固定到该版 Tag 或提交的完整绝对 URL，或该版附件链接（不要使用仓库相对路径），有目标 Release 预览时一并核对。
 这不是变更分类。保留下面的标题。有破坏性变更时放在该节之后、其他变更分类之前；否则放在摘要和必要警示之后。两侧都启用时使用同一张图。
 
 ## 亮点展示

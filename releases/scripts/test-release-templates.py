@@ -31,7 +31,7 @@ def render_template(template, facts):
 
 
 class ReleaseTemplateTests(unittest.TestCase):
-    def assert_example(self, name, english, chinese):
+    def assert_example(self, name, english, chinese, *, prerelease=False):
         halves = [
             render_template(template, facts)
             for template, facts in zip(TEMPLATE.split("\n---\n"), (english, chinese))
@@ -39,10 +39,39 @@ class ReleaseTemplateTests(unittest.TestCase):
         rendered = "\n\n---\n\n".join(halves)
         sample = (TEMPLATE_DIR / "examples" / f"{name}.md").read_text(encoding="utf-8")
         self.assertEqual(rendered, sample.strip())
-        self.assertEqual(CHECK["check_release"](sample), [])
-        self.assertNotIn("[!WARNING]", rendered)
+        self.assertEqual(CHECK["check_release"](sample, prerelease=prerelease), [])
+        if prerelease:
+            self.assertIn("[!WARNING]", rendered)
+        else:
+            self.assertNotIn("[!WARNING]", rendered)
         self.assertNotIn("{{", rendered)
         self.assertNotIn("<!--", rendered)
+
+    def test_prerelease_example_renders_warning_and_passes_prerelease_check(self):
+        compare = "https://example.com/example/compare/v1.9.3...v2.0.0-rc.1"
+        self.assert_example(
+            "prerelease",
+            {
+                "RELEASE_SUMMARY": "The CLI introduces a new output flag.",
+                "IMPORTANT_WARNING": "This pre-release is for testing and feedback. Avoid production use.",
+                "BREAKING_CHANGE_AREA": "CLI",
+                "BREAKING_CHANGE": "Scripts using the removed output flag must switch flags.",
+                "MIGRATION_STEPS": "1. Replace `--format` with `--output` in scripts that select JSON output.",
+                "COMPARE_URL": compare,
+            },
+            {
+                "RELEASE_SUMMARY": "CLI 引入新的输出参数。",
+                "IMPORTANT_WARNING": "本预发布版用于测试与反馈，不建议在生产环境使用。",
+                "BREAKING_CHANGE_AREA": "CLI",
+                "BREAKING_CHANGE": "使用已移除输出参数的脚本需要更换参数。",
+                "MIGRATION_STEPS": "1. 在选择 JSON 输出的脚本中，将 `--format` 替换为 `--output`。",
+                "COMPARE_URL": compare,
+            },
+            prerelease=True,
+        )
+        sample = (TEMPLATE_DIR / "examples" / "prerelease.md").read_text(encoding="utf-8")
+        without_warning = re.sub(r"> \[!WARNING\]\n> [^\n]+\n\n", "", sample)
+        self.assertEqual(len(CHECK["check_release"](without_warning, prerelease=True)), 2)
 
     def test_stable_patch_only_enables_fixed_and_real_compare(self):
         compare = "https://example.com/example/compare/v1.9.3...v1.9.4"
@@ -222,7 +251,7 @@ class ReleaseTemplateTests(unittest.TestCase):
             for summary, highlights, breaking in (("Summary.", "Highlights", "Breaking Changes"),
                                                   ("摘要。", "亮点展示", "破坏性变更")):
                 fixed = "Fixed" if highlights == "Highlights" else "问题修复"
-                blocks = {"highlight": f"## {highlights}\n\n![CLI](demo.png)",
+                blocks = {"highlight": f"## {highlights}\n\n![CLI](https://host/demo.png)",
                           "breaking": f"## {breaking}\n\n1. Update the flag.",
                           "fixed": f"## {fixed}\n\n- CLI."}
                 parts.append("\n\n".join([summary] + [blocks[key] for key in order]))
@@ -406,6 +435,85 @@ class ReleaseTemplateTests(unittest.TestCase):
             "[完整变更日志][cmp] 与 [cmp][]\n\n[cmp]: https://host/compare/v1...v2"
         )
         self.assertEqual(check(valid), [])
+
+    def test_version_heading_guard_anchors_highlights_and_relative_links(self):
+        check = CHECK["check_release"]
+        # Legitimate numbered or bitness subheadings are allowed; real version headings fail.
+        subheadings = (
+            "Summary.\n\n## Installation & Upgrade\n\n### 64-bit Windows\n\n1. Run installer.\n\n### 1. Upgrade\n\n- Keep config.\n\n"
+            "---\n\n"
+            "摘要。\n\n## 安装与升级\n\n### 64-bit Windows\n\n1. 运行安装包。\n\n### 1. 升级\n\n- 保留配置。"
+        )
+        self.assertEqual(check(subheadings), [])
+        for bad_heading in ("## Release v2.0.0", "## Version 2.0.0", "## [v2.0.0](https://host/tag/v2.0.0)"):
+            with self.subTest(bad_heading=bad_heading):
+                bad = f"Summary.\n\n{bad_heading}\n\n- Item.\n\n---\n\n摘要。\n\n{bad_heading}\n\n- 条目。"
+                self.assertIn("English release notes contain a language or version heading", check(bad))
+        # In-page numeric anchors do not act as issue refs, while prose (#12) still matches.
+        self.assertEqual(check("Summary [step](#1).\n\n---\n\n摘要 [步骤](#步骤1)。"), [])
+        self.assertTrue(check("Fixed (#12).\n\n---\n\n已修复 (#13)。"))
+        # Highlights mixing Markdown image and HTML img for the same asset URL do not double count.
+        mixed = (
+            "Summary.\n\n## Highlights\n\n![Demo](https://host/releases/download/v1/demo.png)\n\n"
+            "---\n\n"
+            "摘要。\n\n## 亮点展示\n\n<img src=\"https://host/releases/download/v1/demo.png\" alt=\"演示\">"
+        )
+        self.assertEqual(check(mixed), [])
+        # Relative links and images are forbidden in Release Notes.
+        for bad_link in ("[Guide](./docs/guide.md)", "![Demo](./assets/demo.png)", "![Demo](demo.png)", "<img src=\"/a.png\" alt=\"a\">"):
+            with self.subTest(bad_link=bad_link):
+                self.assertTrue(
+                    any("must not use relative link or image paths" in err for err in check(f"Summary.\n\n{bad_link}\n\n---\n\n摘要。\n\n{bad_link}")),
+                    bad_link,
+                )
+
+    def test_secrets_folding_commands_checksums_alerts_and_split_categories(self):
+        check = CHECK["check_release"]
+        # Secrets and connection string credentials are rejected.
+        for secret in ("API_KEY=sk-live-abcdefghijklmnop", "postgres://admin:SuperSecretPass99@db.example.com/app"):
+            with self.subTest(secret=secret):
+                self.assertTrue(check(f"Summary.\n\n```sh\n{secret}\n```\n\n---\n\n摘要。\n\n```sh\n{secret}\n```"))
+        # Folding core categories or all install steps into <details> fails, while secondary assets <details> passes.
+        folded_added = (
+            "Summary.\n\n## Added\n\n<details><summary>All</summary>\n\n- Item.\n\n</details>\n\n"
+            "---\n\n摘要。\n\n## 新增功能\n\n<details><summary>全部</summary>\n\n- 条目。\n\n</details>"
+        )
+        self.assertTrue(check(folded_added))
+        folded_install = (
+            "Summary.\n\n## Installation & Upgrade\n\n1. [Installer](https://host/app.exe)\n\n"
+            "<details>\n<summary>SHA256</summary>\n\n| File | SHA256 |\n|---|---|\n| app.exe | `deadbeef1234` |\n\n</details>\n\n"
+            "---\n\n"
+            "摘要。\n\n## 安装与升级\n\n1. [安装包](https://host/app.exe)\n\n"
+            "<details>\n<summary>校验和</summary>\n\n| 文件 | SHA256 |\n|---|---|\n| app.exe | `deadbeef1234` |\n\n</details>"
+        )
+        self.assertEqual(check(folded_install), [])
+        self.assertTrue(check(folded_install.replace("deadbeef1234", "000000000000", 1)))
+        # Shell command and language mismatch fail, while localized comments pass.
+        cmd_en = "Summary.\n\n## Installation & Upgrade\n\n```bash\n# Install\nnpm i pkg@2.0.0\n```"
+        cmd_zh = "摘要。\n\n## 安装与升级\n\n```bash\n# 安装\nnpm i pkg@2.0.0\n```"
+        self.assertEqual(check(cmd_en + "\n---\n" + cmd_zh), [])
+        self.assertTrue(check(cmd_en + "\n---\n" + cmd_zh.replace("2.0.0", "1.0.0")))
+        self.assertTrue(check(cmd_en + "\n---\n" + cmd_zh.replace("bash", "powershell")))
+        # Lowercase Breaking changes, second WARNING, list-only opening, directives, split Deprecated/Removed, bare URLs.
+        self.assertTrue(check("Summary.\n\n## Breaking changes\n\n- Removed flag.\n\n---\n\n摘要。\n\n## 破坏性变更\n\n- 移除参数。"))
+        self.assertTrue(check(
+            "Summary.\n\n> [!WARNING]\n> Pre.\n\n## Fixed\n\n> [!WARNING]\n> Extra.\n\n- A.\n\n"
+            "---\n\n摘要。\n\n> [!WARNING]\n> 预。\n\n## 问题修复\n\n> [!WARNING]\n> 多余。\n\n- A。",
+            prerelease=True,
+        ))
+        self.assertIn("English release notes must begin with a summary", check("- Fixed bug.\n\n---\n\n- 修复问题。"))
+        for residue in ("REQUIRED: Title.", "To enable: strip.", "启用：去掉。", "Summary {{version}}."):
+            self.assertTrue(check(f"{residue}\n\n---\n\n摘要。"), residue)
+        self.assertTrue(check("Summary `{{todo: verify}}`.\n\n---\n\n摘要。"))
+        self.assertEqual(check("Summary `{{todo: verify}}`.\n\n---\n\n摘要。", draft=True), [])
+        split = (
+            "Summary.\n\n## Deprecated\n\n- Old flag. https://host/org/repo/pull/10\n\n## Removed\n\n- Legacy mode.\n\n"
+            "---\n\n摘要。\n\n## 已弃用\n\n- 旧参数。 https://host/org/repo/pull/10\n\n## 已移除\n\n- 旧模式。"
+        )
+        self.assertEqual(check(split), [])
+        self.assertTrue(check(split.replace("pull/10", "pull/11", 1)))
+        # Reference syntax in inline code is not expanded.
+        self.assertEqual(check("Summary `[foo][missing]`.\n\n---\n\n摘要 `[foo][missing]`。\n\n[foo]: https://host/foo"), [])
 
 
 if __name__ == "__main__":

@@ -16,6 +16,7 @@ import os
 import re
 import sys
 import unicodedata
+from collections import Counter
 from pathlib import Path
 from urllib.parse import quote, unquote, urlsplit
 
@@ -33,15 +34,84 @@ FENCE_START = re.compile(r"^[ \t]*(?:(`{3,})([^`\n]*)|(~{3,})([^\n]*))$")
 SECTION_HEADING = re.compile(r"^ {0,3}(#{1,6})[ \t]+(.+?)\s*#*\s*$")
 COMMAND_HEADINGS = {
     "installation": "installation",
+    "install": "installation",
     "安装": "installation",
+    "安装方式": "installation",
     "quick start": "quick start",
+    "quickstart": "quick start",
+    "getting started": "quick start",
     "快速开始": "quick start",
+    "快速上手": "quick start",
+}
+PAIR_EXTRA_COMMAND_HEADINGS = {
+    "usage": "usage",
+    "用法": "usage",
+    "使用": "usage",
+    "tests": "tests",
+    "test": "tests",
+    "testing": "tests",
+    "测试": "tests",
+    "deployment": "deployment",
+    "deploy": "deployment",
+    "部署": "deployment",
+    "development": "development",
+    "local development": "development",
+    "开发": "development",
+}
+SECTION_ALIASES = {
+    **COMMAND_HEADINGS,
+    **PAIR_EXTRA_COMMAND_HEADINGS,
+    "overview": "overview",
+    "概述": "overview",
+    "status": "status",
+    "状态": "status",
+    "requirements": "requirements",
+    "prerequisites": "requirements",
+    "环境要求": "requirements",
+    "要求": "requirements",
+    "先决条件": "requirements",
+    "features": "features",
+    "功能": "features",
+    "contents": "contents",
+    "table of contents": "contents",
+    "目录": "contents",
+    "configuration": "configuration",
+    "配置": "configuration",
+    "documentation": "documentation",
+    "文档": "documentation",
+    "examples": "examples",
+    "示例": "examples",
+    "troubleshooting": "troubleshooting",
+    "faq": "troubleshooting",
+    "故障排除": "troubleshooting",
+    "常见问题": "troubleshooting",
+    "security": "security",
+    "安全": "security",
+    "contributing": "contributing",
+    "贡献": "contributing",
+    "roadmap": "roadmap",
+    "路线图": "roadmap",
+    "changelog": "changelog",
+    "变更日志": "changelog",
+    "community": "community",
+    "社区": "community",
+    "acknowledgments": "acknowledgments",
+    "致谢": "acknowledgments",
+    "related projects": "related projects",
+    "相关项目": "related projects",
+    "license": "license",
+    "许可证": "license",
 }
 SHELL_LANGUAGES = {
     "bash", "sh", "shell", "zsh", "fish", "ksh", "shell-session", "console",
     "powershell", "pwsh", "ps1", "cmd", "bat", "batch", "dos",
 }
-PROMPT = re.compile(r"^(?:\$ |>>>? |PS(?: [^>]+)?> )")
+PROMPT = re.compile(r"^(?:\$ |>>> |PS(?: [^>]+)?> )")
+ALERT = re.compile(r"(?m)^ {0,3}> \[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\][ \t]*$")
+CONTENT_IMAGE = re.compile(r"!\[[^\]\n]*\]\(\s*(?:<([^>\n]+)>|([^\s)]+))(?:\s+(?:\"[^\"\n]*\"|'[^'\n]*'))?\s*\)")
+UNCOMMENTED_DIRECTIVE = re.compile(
+    r"(?m)^[ \t]*(?:OPTIONAL:|REQUIRED:|必需[:：]|To enable:|启用[:：]|Otherwise delete this entire block\.|不需要则整块删除。)"
+)
 SIGNATURE_LINK = re.compile(r"\A\s*<a\b([^>]*)>\s*(<picture\b[^>]*>.*?</picture>)\s*</a>", re.S | re.I)
 HTML_ATTRIBUTE = re.compile(r"\s+([^\s=/>]+)\s*=\s*(?:\x22([^\x22]*)\x22|\x27([^\x27]*)\x27)")
 TEMPLATE_TOKEN = re.compile(
@@ -51,13 +121,20 @@ TEMPLATE_TOKEN = re.compile(
 COMMENT = re.compile(r"<!--(.*?)-->", re.S)
 SECRET_PATTERNS = (
     re.compile(r"\bAKIA[0-9A-Z]{16}\b"),
-    re.compile(r"\bghp_[A-Za-z0-9]{20,}\b"),
+    re.compile(r"\bgh[pousr]_[A-Za-z0-9_]{20,}\b"),
     re.compile(r"\bgithub_pat_[A-Za-z0-9_]{20,}\b"),
     re.compile(r"\bxox[baprs]-[A-Za-z0-9-]{10,}"),
-    re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----"),
+    re.compile(r"\bsk-(?:proj-|live-|test-)?[A-Za-z0-9_-]{16,}\b"),
+    re.compile(r"\bAIza[0-9A-Za-z_-]{30,}\b"),
+    re.compile(r"-----BEGIN [A-Z ]*(?:PRIVATE KEY|CERTIFICATE)-----"),
     re.compile(r"(?i)\b(api[_-]?key|token|password|secret)\b\s*[:=]\s*(['\"]?)([A-Za-z0-9_-]{12,})\2"),
 )
+CONNECTION_SECRET = re.compile(r"\b[a-z][a-z0-9+.-]*://[^/\s:@]+:([^/\s@]{3,})@[^\s/]+", re.I)
 EXAMPLE_SECRETS = {"YOUR_API_KEY", "YOUR_API_TOKEN", "YOUR_TOKEN", "YOUR_PASSWORD", "YOUR_SECRET"}
+CONNECTION_PLACEHOLDERS = re.compile(
+    r"^(?:pass(?:word)?|pwd|secret|token|changeme|example|placeholder|dummy|test|x+|[*]+|<[^>]+>|\{\{[^{}]+\}\}|\$\{?[\w]+\}?|YOUR_[A-Z0-9_]+)$",
+    re.I,
+)
 
 
 # Insertion order is the display order. Source is the exclusive fallback.
@@ -204,8 +281,12 @@ def check_pair(
         fields.update(placeholder_names(source))
         instructions.update(normalize_comment(comment) for comment in COMMENT.findall(source))
     errors.extend(command_errors(texts["English"], texts["Chinese"]))
+    errors.extend(command_errors(texts["English"], texts["Chinese"], PAIR_EXTRA_COMMAND_HEADINGS))
 
     badge_rows = []
+    heading_layouts = []
+    alerts_by_lang = []
+    images_by_lang = []
     local_signatures: dict[str, tuple[Path | None, Path | None]] = {}
     for label, text in texts.items():
         prose, visible, uncommented = document_views(text)
@@ -220,17 +301,31 @@ def check_pair(
         for _, _, language, lines in fenced_blocks(uncommented):
             snippet = "\n".join([language, *lines])
             errors.extend(placeholder_errors(label, snippet, fields=fields, draft=draft))
-        errors.extend(comment_errors(label, prose_no_inline, instructions))
+        errors.extend(comment_errors(label, prose_no_inline, instructions, INLINE_CODE.sub(mask, visible)))
         errors.extend(secret_errors(label, text))
         errors.extend(signature_errors(label, text, signature, files[label]))
         if signature == "local":
             local_signatures[label] = resolved_local_signatures(text, files[label])
-        row, problems = check_badges(label, visible)
+        row, problems = check_badges(label, visible, draft=draft)
         badge_rows.append(row)
         errors.extend(problems)
+        errors.extend(empty_heading_errors(label, uncommented))
         errors.extend(folded_section_errors(label, uncommented))
-    if badge_rows[0] != badge_rows[1]:
+        heading_layouts.append(document_headings(uncommented))
+        alerts_by_lang.append(ALERT.findall(visible))
+        images_by_lang.append(content_images(visible, row))
+    norm_rows = [
+        re.sub(r"\{\{\s*todo(?:\s*[:：][^{}]*)?\s*\}\}", "{{TODO}}", r, flags=re.I) if draft else r
+        for r in badge_rows
+    ]
+    if norm_rows[0] != norm_rows[1]:
         errors.append("badge Markdown differs between English and Chinese")
+    if heading_layouts[0] != heading_layouts[1]:
+        errors.append("section count, heading levels, or standard section order differ between English and Chinese")
+    if alerts_by_lang[0] != alerts_by_lang[1]:
+        errors.append("alert blocks differ between English and Chinese")
+    if images_by_lang[0] != images_by_lang[1]:
+        errors.append("content images differ between English and Chinese")
     if signature == "local" and len(local_signatures) == 2:
         en_light, en_dark = local_signatures["English"]
         zh_light, zh_dark = local_signatures["Chinese"]
@@ -251,7 +346,10 @@ MARKDOWN_LINK = re.compile(
     r"(?<!\\)\]\(\s*" + MARKDOWN_DESTINATION + r"""(?:[ \t]+(?:"[^"\n]*"|'[^'\n]*'))?\s*\)"""
 )
 REFERENCE_DEFINITION = re.compile(r"(?m)^ {0,3}\[([^\]\n]+)\]:[ \t]*" + MARKDOWN_DESTINATION)
-SETEXT = re.compile(r"(?m)^ {0,3}([^\s#<>][^\n]*)\n {0,3}(=+|-+)[ \t]*$")
+SETEXT = re.compile(
+    r"(?m)^ {0,3}(?!(?:[-+*]|\d{1,9}[.)])[ \t]|`{3}|~{3}|(?:[-*_][ \t]*){3,}$)"
+    r"([^\s#<>][^\n]*)\n {0,3}(=+|-+)[ \t]*$"
+)
 
 
 def mask(match: re.Match) -> str:
@@ -308,6 +406,8 @@ def heading_anchors(text: str) -> set[str]:
     heading_ids: set[str] = set()
     for _, title in sorted(titles):
         title = re.sub(r"\[([^\]]+)\]\([^)]*\)", r"\1", title)
+        title = re.sub(r"\[([^\]]+)\]\[[^\]]*\]", r"\1", title)
+        title = title.replace("`", "")
         title = re.sub(r"<[^>]+>", "", title).lower().replace(" ", "-")
         base = "".join(
             char for char in title
@@ -395,11 +495,14 @@ def link_errors(path: Path, visible: str) -> list[str]:
     return errors
 
 
-LINKED_IMAGE = re.compile(r"\[!\[([^\]\n]*)\]\(([^()\s]+)\)\]\(([^()\s]+)\)")
+LINKED_IMAGE = re.compile(
+    r"\[!\[([^\]\n]*)\]\(([^()\s]+)\)\]\(([^()\s]+|\{\{\s*todo(?:\s*[:：][^{}\n]*)?\s*\}\})\)",
+    re.I,
+)
 BADGE_ALT = re.compile(r"(License|Version|Language|Platform|Source): (.+)")
 
 
-def check_badges(label: str, visible: str) -> tuple[str, list[str]]:
+def check_badges(label: str, visible: str, *, draft: bool = False) -> tuple[str, list[str]]:
     # The first prose paragraph after the switch is the project description.
     # A logo can precede it; linked screenshots elsewhere are ordinary exhibits.
     markdown = INLINE_CODE.sub(lambda m: "inline-code", visible)
@@ -412,6 +515,8 @@ def check_badges(label: str, visible: str) -> tuple[str, list[str]]:
     row = ""
     if intro + 1 < len(paragraphs) and not SECTION_HEADING.match(paragraphs[intro]) and not SETEXT.match(paragraphs[intro]):
         row = paragraphs[intro + 1]
+    if draft and re.fullmatch(r"\{\{\s*todo(?:\s*[:：][^{}\n]*)?\s*\}\}", row.strip(), re.I):
+        return row.strip(), []
     badges = list(LINKED_IMAGE.finditer(row))
     errors = []
     if not 1 <= len(badges) <= 4:
@@ -431,6 +536,8 @@ def check_badges(label: str, visible: str) -> tuple[str, list[str]]:
             expected = badge_url(kind, value)
             if image != expected:
                 raise ValueError(f"expected static Shields.io URL {expected}")
+            if draft and re.fullmatch(r"\{\{\s*todo(?:\s*[:：][^{}\n]*)?\s*\}\}", target.strip(), re.I):
+                continue
             dest = urlsplit(target)
             if dest.scheme and (dest.scheme not in {"https", "http"} or not dest.hostname):
                 raise ValueError("invalid badge destination")
@@ -475,14 +582,77 @@ def normalize_comment(comment: str) -> str:
     return re.sub(r"\s+", " ", comment).strip()
 
 
-def comment_errors(label: str, prose: str, instructions: set[str]) -> list[str]:
+def comment_errors(label: str, prose: str, instructions: set[str], visible_prose: str = "") -> list[str]:
     """Flag instruction comments copied from the templates, matched verbatim or by keyword."""
     for comment in COMMENT.findall(prose):
         if normalize_comment(comment) in instructions or re.search(
             r"OPTIONAL|REQUIRED|必需|To enable|启用：|整块删除", comment
         ):
             return [f"{label} still contains a template instruction comment"]
+    if visible_prose and UNCOMMENTED_DIRECTIVE.search(visible_prose):
+        return [f"{label} still contains uncommented template instructions"]
     return []
+
+
+def normalized_lines_for_headings(uncommented: str) -> list[str]:
+    lines = uncommented.splitlines()
+    for start, end, language, body in reversed(list(fenced_blocks(uncommented))):
+        has_step = language.lower() not in {"text", "plaintext", "output"} and any(line.strip() for line in body)
+        lines[start:end] = ["code step" if has_step else ""]
+    return lines
+
+
+def extract_headings(lines: list[str]) -> list[tuple[int, int, str]]:
+    headings = []
+    for i, line in enumerate(lines):
+        heading = SECTION_HEADING.match(line)
+        if heading:
+            headings.append((i, len(heading[1]), heading[2]))
+        elif i + 1 < len(lines) and SETEXT.fullmatch(line + "\n" + lines[i + 1]):
+            headings.append((i, 1 if lines[i + 1].strip().startswith("=") else 2, line.strip()))
+    return headings
+
+
+def document_headings(uncommented: str) -> list[tuple[int, str]]:
+    lines = normalized_lines_for_headings(uncommented)
+    return [
+        (depth, SECTION_ALIASES.get(title.strip().casefold(), "custom"))
+        for _, depth, title in extract_headings(lines)
+    ]
+
+
+def empty_heading_errors(label: str, uncommented: str) -> list[str]:
+    lines = normalized_lines_for_headings(uncommented)
+    headings = extract_headings(lines)
+    errors = []
+    for index, (start, depth, title) in enumerate(headings):
+        step = 2 if not SECTION_HEADING.match(lines[start]) else 1
+        end = next(
+            (i for i, next_depth, _ in headings[index + 1:] if next_depth <= depth),
+            len(lines),
+        )
+        if not any(line.strip() for line in lines[start + step:end]):
+            errors.append(f"{label} heading has no visible content: {title}")
+    return errors
+
+
+def content_images(visible: str, badge_row: str) -> Counter[str]:
+    markdown = re.sub(r"\A(?:\s|<!--.*?-->)*", "", INLINE_CODE.sub(mask, visible).lstrip("\ufeff"), flags=re.S)
+    paragraph, anchor = signature_elements(markdown)
+    if paragraph:
+        markdown = markdown[:paragraph.start()] + markdown[paragraph.end():]
+    elif anchor:
+        markdown = markdown[:anchor.start()] + markdown[anchor.end():]
+    if badge_row:
+        markdown = markdown.replace(badge_row, "", 1)
+    images = [angle or plain for angle, plain in CONTENT_IMAGE.findall(markdown)]
+    for tag in re.findall(r"<(?:img|source)\b[^>]*>", markdown, re.I):
+        attrs = html_attributes(tag)
+        if attrs.get("src"):
+            images.append(attrs["src"])
+        if attrs.get("srcset"):
+            images.extend(srcset_urls(attrs["srcset"]))
+    return Counter(images)
 
 
 DETAILS_TAG = re.compile(r"(<details\b[^>]*>|</details\s*>)", re.I)
@@ -538,6 +708,8 @@ def secret_errors(label: str, text: str) -> list[str]:
     errors = [f"{label} matches a live-secret pattern: {pattern.pattern}" for pattern in formats if pattern.search(text)]
     if any(match[3] not in EXAMPLE_SECRETS for match in assigned_value.finditer(text)):
         errors.append(f"{label} matches a possible secret assignment")
+    if any(not CONNECTION_PLACEHOLDERS.fullmatch(match[1]) for match in CONNECTION_SECRET.finditer(text)):
+        errors.append(f"{label} matches a connection string with embedded credentials")
     return errors
 
 
@@ -731,6 +903,7 @@ def shell_commands(lines: list[str], language: str) -> list[str]:
         PROMPT.match(line.lstrip()) for line in lines
     )
     continued = False
+    is_batch = language in {"cmd", "bat", "batch", "dos"}
     for raw in lines:
         line = raw.strip()
         prompt = PROMPT.match(line)
@@ -738,7 +911,7 @@ def shell_commands(lines: list[str], language: str) -> list[str]:
             line = line[prompt.end():]
         elif prompt_mode and not continued:
             continue
-        if not line or line.startswith("#"):
+        if not line or line.startswith("#") or (is_batch and re.match(r"^(?:rem(?:\s|$)|::)", line, re.I)):
             continue
         # Comments separated by whitespace on the same line may be localized.
         line = re.split(r"(\x22[^\x22]*\x22|\x27[^\x27]*\x27)", line)
@@ -747,7 +920,7 @@ def shell_commands(lines: list[str], language: str) -> list[str]:
             if part.startswith(('"', "'")):
                 command += part
                 continue
-            comment = re.search(r"(?<!\\)\s+#", part) if language not in {"cmd", "bat", "batch", "dos"} else None
+            comment = re.search(r"(?<!\\)\s+#", part) if not is_batch else None
             if comment:
                 command += part[:comment.start()]
                 break
@@ -755,7 +928,7 @@ def shell_commands(lines: list[str], language: str) -> list[str]:
         commands.append(command.rstrip())
         if language in {"powershell", "pwsh", "ps1"} or (prompt and prompt[0].startswith("PS")):
             continuation = "`"
-        elif language in {"cmd", "bat", "batch", "dos"}:
+        elif is_batch:
             continuation = "^"
         else:
             continuation = "\\"
@@ -763,7 +936,7 @@ def shell_commands(lines: list[str], language: str) -> list[str]:
     return commands
 
 
-def section_commands(text: str) -> dict[str, list[tuple[str, list[str]]]]:
+def section_commands(text: str, heading_map: dict[str, str] = COMMAND_HEADINGS) -> dict[str, list[tuple[str, list[str]]]]:
     text = document_views(text)[2]
     blocks = {start: (end, info, lines) for start, end, info, lines in fenced_blocks(text)}
     commands: dict[str, list[tuple[str, list[str]]]] = {}
@@ -793,7 +966,7 @@ def section_commands(text: str) -> dict[str, list[tuple[str, list[str]]]]:
         else:
             depth, title, step = 0, "", 1
         if depth:
-            match = COMMAND_HEADINGS.get(title.strip().casefold())
+            match = heading_map.get(title.strip().casefold())
             if match or depth <= level:
                 section = match
                 level = depth
@@ -801,9 +974,11 @@ def section_commands(text: str) -> dict[str, list[tuple[str, list[str]]]]:
     return commands
 
 
-def command_errors(english: str, chinese: str) -> list[str]:
-    en_commands = section_commands(english)
-    zh_commands = section_commands(chinese)
+def command_errors(
+    english: str, chinese: str, heading_map: dict[str, str] = COMMAND_HEADINGS
+) -> list[str]:
+    en_commands = section_commands(english, heading_map)
+    zh_commands = section_commands(chinese, heading_map)
     return [
         f"{section} commands differ between English and Chinese"
         for section in sorted(en_commands.keys() | zh_commands.keys())

@@ -47,13 +47,60 @@ class ChangelogTemplateTests(unittest.TestCase):
                     for comment in COMMENTS.findall(template)
                     if comment.strip().startswith("OPTIONAL:")
                 ]
-                self.assertEqual(len(blocks), 13)
+                self.assertEqual(len(blocks), 14)
                 self.assertTrue(blocks[0].startswith("> [!WARNING]\n"))
                 self.assertTrue(blocks[1].startswith("> [!IMPORTANT]\n"))
-                self.assertTrue(all(block.startswith("### ") for block in blocks[2:]))
+                self.assertTrue(blocks[10].startswith("<details>\n"))
+                self.assertTrue(all(block.startswith("### ") for idx, block in enumerate(blocks[2:], 2) if idx != 10))
                 self.assertTrue(all(PLACEHOLDERS.search(block) for block in blocks))
                 signatures.append([PLACEHOLDERS.findall(block) for block in blocks])
         self.assertEqual(*signatures)
+
+    def test_optional_details_assets_block_renders_bilingually_and_passes(self):
+        rendered_docs = []
+        for lang, filename, instructions, summary, platform in (
+            (
+                "en",
+                "changelog-version-template.md",
+                "1. [Download installer](https://example.com/app.exe).",
+                "Checksums",
+                "Windows",
+            ),
+            (
+                "zh",
+                "changelog-version-zh-CN-template.md",
+                "1. [下载安装包](https://example.com/app.exe)。",
+                "校验和",
+                "Windows",
+            ),
+        ):
+            rendered = render_template((TEMPLATE_DIR / filename).read_text(encoding="utf-8"), {
+                "VERSION": "v1.2.0",
+                "RELEASE_DATE": "2026-11-25",
+                "RELEASE_SUMMARY": "Desktop build." if lang == "en" else "桌面构建。",
+                "INSTALLATION_INSTRUCTIONS": instructions,
+                "DETAILS_SUMMARY": summary,
+                "ASSET_FILE": "app.exe",
+                "ASSET_DOWNLOAD_URL": "https://example.com/app.exe",
+                "ASSET_PLATFORM": platform,
+                "ASSET_SHA256": "deadbeef1234",
+            })
+            self.assertIn("<details>", rendered)
+            self.assertIn("`deadbeef1234`", rendered)
+            rendered_docs.append((lang, rendered))
+        self.assertEqual(CHECK["check_changelog"](rendered_docs), [])
+
+    def test_bundled_bilingual_changelog_examples_pass_pair_checks(self):
+        for en_name, zh_name in (
+            ("CHANGELOG.md", "CHANGELOG-zh-CN.md"),
+            ("CHANGELOG-rc-history.md", "CHANGELOG-rc-history-zh-CN.md"),
+        ):
+            with self.subTest(pair=(en_name, zh_name)):
+                docs = [
+                    (en_name, (TEMPLATE_DIR / "examples" / en_name).read_text(encoding="utf-8")),
+                    (zh_name, (TEMPLATE_DIR / "examples" / zh_name).read_text(encoding="utf-8")),
+                ]
+                self.assertEqual(CHECK["check_changelog"](docs), [])
 
     def test_patch_and_first_release_match_the_bilingual_examples(self):
         cases = (
@@ -335,8 +382,12 @@ class ChangelogTemplateTests(unittest.TestCase):
             self.assertEqual(run(combined, "--bilingual").returncode, 0)
             combined.write_text(combined.read_text().replace("---", "[V2]: https://host/other\n\n---"))
             self.assertNotEqual(run(combined, "--bilingual").returncode, 0)
-            # Missing or extra --- separators fail with exit code 1 and FAIL prefix.
-            for invalid in (en.read_text(), en.read_text() + "\n---\n" + zh.read_text() + "\n---\nExtra."):
+            # Missing or extra --- separators and language headings fail with exit code 1 and FAIL prefix.
+            for invalid in (
+                en.read_text(),
+                en.read_text() + "\n---\n" + zh.read_text() + "\n---\nExtra.",
+                "# English\n\n" + en.read_text() + "\n---\n# 中文\n\n" + zh.read_text(),
+            ):
                 combined.write_text(invalid)
                 res = run(combined, "--bilingual")
                 self.assertEqual(res.returncode, 1)
@@ -396,6 +447,48 @@ class ChangelogTemplateTests(unittest.TestCase):
             "[Full Changelog][cmp]\n\n[cmp]: https://host/compare/v1...v2"
         )
         self.assertEqual(entries(ok, draft=False)[1], [])
+
+    def test_changelog_highlights_h1_skip_secrets_folding_commands_and_split_categories(self):
+        entries = CHECK["changelog_entries"]
+        # Highlights after Added fails in level-3 CHANGELOG sections; after Breaking Changes passes.
+        bad_hl = "## v1.0.0 - 2026-11-26\n\nSummary.\n\n### Added\n\n- A.\n\n### Highlights\n\n![Demo](./demo.png)"
+        self.assertTrue(entries(bad_hl, draft=False)[1])
+        ok_hl = (
+            "## v1.0.0 - 2026-11-26\n\nSummary.\n\n### Breaking Changes\n\n1. Update CLI.\n\n"
+            "### Highlights\n\n![Demo](./demo.png)"
+        )
+        self.assertEqual(entries(ok_hl, draft=False)[1], [])
+        # Lowercase Breaking changes requires migration; second WARNING inside section fails.
+        self.assertTrue(entries("## v1.0.0 - 2026-11-26\n\nSummary.\n\n### Breaking changes\n\n- Removed.", draft=False)[1])
+        self.assertTrue(entries(
+            "## v1.0.0-rc.1 - 2026-11-26\n\nSummary.\n\n> [!WARNING]\n> Pre.\n\n### Fixed\n\n> [!WARNING]\n> Extra.\n\n- A.",
+            draft=False,
+        )[1])
+        # H1 after version section and skipped heading levels fail.
+        self.assertTrue(entries("## v1.0.0 - 2026-11-26\n\nSummary.\n\n# Stray H1\n\n- Hidden.", draft=False)[1])
+        self.assertTrue(entries("## v1.0.0 - 2026-11-26\n\nSummary.\n\n#### Deep\n\n- Text.", draft=False)[1])
+        # Secrets and folded core sections fail.
+        self.assertTrue(entries("## v1.0.0 - 2026-11-26\n\nSummary.\n\n```sh\nAPI_KEY=sk-live-abcdefghijklmnop\n```", draft=False)[1])
+        self.assertTrue(entries(
+            "## v1.0.0 - 2026-11-26\n\nSummary.\n\n### Added\n\n<details><summary>All</summary>\n\n- A.\n\n</details>",
+            draft=False,
+        )[1])
+        # Split Deprecated / Removed, bare URLs, shell commands, checksums, and inline-code reference protection work.
+        en = (
+            "## v2.0.0 - 2026-11-26\n\nSummary `[ref][missing]`.\n\n### Deprecated\n\n- Old flag. https://host/org/repo/pull/5\n\n"
+            "### Removed\n\n- Legacy mode.\n\n### Installation & Upgrade\n\n```bash\n# Install\npip install pkg==2.0.0\n```\n\n`deadbeef1234`\n\n[ref]: https://host/ref"
+        )
+        zh = (
+            "## v2.0.0 - 2026-11-26\n\n摘要 `[ref][missing]`。\n\n### 已弃用\n\n- 旧参数。 https://host/org/repo/pull/5\n\n"
+            "### 已移除\n\n- 旧模式。\n\n### 安装与升级\n\n```bash\n# 安装\npip install pkg==2.0.0\n```\n\n`deadbeef1234`\n\n[ref]: https://host/ref"
+        )
+        self.assertEqual(CHECK["check_changelog"]([("en", en), ("zh", zh)]), [])
+        self.assertTrue(CHECK["check_changelog"]([("en", en), ("zh", zh.replace("pull/5", "pull/6"))]))
+        self.assertTrue(CHECK["check_changelog"]([("en", en), ("zh", zh.replace("2.0.0\n", "1.0.0\n"))]))
+        self.assertTrue(CHECK["check_changelog"]([("en", en), ("zh", zh.replace("deadbeef1234", "000000000000"))]))
+        self.assertTrue(entries("## v1.0.0 - 2026-11-26\n\nSummary {{todo: check}}.", draft=False)[1])
+        self.assertEqual(entries("## v1.0.0 - 2026-11-26\n\nSummary {{todo: check}}.", draft=True)[1], [])
+        self.assertTrue(entries("## v1.0.0 - 2026-11-26\n\n启用：去掉注释。", draft=False)[1])
 
 
 if __name__ == "__main__":

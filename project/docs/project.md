@@ -22,6 +22,7 @@ The workflow and writing rules are in the Chinese guide [project-agent-instructi
 | `templates/readme-template.md` | English template. The filled result is `README.md` in the target repository. |
 | `templates/readme-zh-CN-template.md` | Chinese template. The filled result is `README-zh-CN.md` in the target repository. |
 | `scripts/check-readme.py` | Checks a finished pair, and checks that the two templates still match. |
+| `scripts/test-readme-checks.py` | Regression tests for the README checker and templates. |
 | `assets/` | Signature images. |
 | `docs/` | This README pair. |
 
@@ -37,9 +38,10 @@ From `project`:
 
 ```bash
 python3 scripts/check-readme.py all
+python3 scripts/test-readme-checks.py
 ```
 
-That checks both templates, this README pair, and the repository's root README pair (or run `python3 project/scripts/check-readme.py all` from the repository root). Use Python 3.8 or later for this README check.
+That checks both templates, this README pair, and the repository's root README pair, then runs the regression tests (or run `python3 project/scripts/check-readme.py all` and `python3 project/scripts/test-readme-checks.py` from the repository root). Use Python 3.8 or later for these README checks.
 
 ## Badge color examples
 

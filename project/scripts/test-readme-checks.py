@@ -445,31 +445,132 @@ $ example --output json
         en = ENGLISH.replace("../assets/", "./assets/")
         zh = CHINESE.replace("../assets/", "./assets/")
         # <source srcset> checks relative paths with 1x/2x descriptors, including comma-tight candidates and comma-bearing URLs.
+        zh_pic = (
+            '\n<picture><source media="(prefers-color-scheme: dark)" '
+            'srcset="./assets/opc-fish-project-signature-dark.svg 1x, ./assets/opc-fish-project-signature-dark.svg 2x">'
+            '<img src="./assets/opc-fish-project-signature.svg" alt="演示"></picture>\n'
+        )
         bad_srcset = en + '\n<picture><source media="(prefers-color-scheme: dark)" srcset="./assets/opc-fish-project-signature-dark.svg 1x, ./missing-2x.png 2x"><img src="./assets/opc-fish-project-signature.svg" alt="Demo"></picture>\n'
-        self.assertTrue(any("missing path: ./missing-2x.png" in e for e in self.check_pair(bad_srcset, zh)))
+        self.assertTrue(any("missing path: ./missing-2x.png" in e for e in self.check_pair(bad_srcset, zh + zh_pic)))
         tight_bad_srcset = bad_srcset.replace(" 1x, ./missing-2x.png", " 1x,./missing-2x.png")
-        self.assertTrue(any("missing path: ./missing-2x.png" in e for e in self.check_pair(tight_bad_srcset, zh)))
+        self.assertTrue(any("missing path: ./missing-2x.png" in e for e in self.check_pair(tight_bad_srcset, zh + zh_pic)))
         good_srcset = bad_srcset.replace("./missing-2x.png", "./assets/opc-fish-project-signature-dark.svg")
-        self.assertEqual(self.check_pair(good_srcset, zh), [])
+        self.assertEqual(self.check_pair(good_srcset, zh + zh_pic), [])
         comma_url_srcset = (
             en
             + '\n<picture><source srcset="https://example.com/w_400,c_scale/demo.png 1x, ./assets/opc-fish-project-signature-dark.svg 2x">'
             '<source srcset="https://example.com/w_400,c_scale/demo.png, ./assets/opc-fish-project-signature-dark.svg">'
             '<img src="./assets/opc-fish-project-signature.svg" alt="Demo"></picture>\n'
         )
-        self.assertEqual(self.check_pair(comma_url_srcset, zh), [])
+        zh_comma_pic = (
+            '\n<picture><source srcset="https://example.com/w_400,c_scale/demo.png 1x, ./assets/opc-fish-project-signature-dark.svg 2x">'
+            '<source srcset="https://example.com/w_400,c_scale/demo.png, ./assets/opc-fish-project-signature-dark.svg">'
+            '<img src="./assets/opc-fish-project-signature.svg" alt="演示"></picture>\n'
+        )
+        self.assertEqual(self.check_pair(comma_url_srcset, zh + zh_comma_pic), [])
         # Explicit full and collapsed reference links without definitions fail.
         for link in ("[Guide][missing]", "[missing][]", "[![Badge](./assets/opc-fish-project-signature.svg)][missing]"):
             with self.subTest(link=link):
                 errors = self.check_pair(en + f"\n{link}\n", zh)
                 self.assertTrue(any("missing reference link definition: missing" in e for e in errors), errors)
         # Defined references, adjacent inline links, shortcut brackets, alerts, task lists, and code examples do not fail.
-        valid = en + (
+        valid_en = en + (
             "\n[Guide][doc] and [doc][] and [plain] and [Section 1][Guide](./project.md).\n\n"
             "> [!NOTE]\n> Keep reading.\n\n- [ ] Task item\n\n"
             "`[Guide][missing]`\n\n~~~md\n[missing][]\n~~~\n\n[doc]: ./project.md\n"
         )
-        self.assertEqual(self.check_pair(valid, zh), [])
+        valid_zh = zh + "\n> [!NOTE]\n> 继续阅读。\n"
+        self.assertEqual(self.check_pair(valid_en, valid_zh), [])
+
+    def test_bash_append_redirect_and_batch_comments(self):
+        self.assertEqual(
+            CHECK["shell_commands"](["echo start", "cat <<EOF \\", "  >> out.txt"], "bash"),
+            ["echo start", "cat <<EOF \\", ">> out.txt"],
+        )
+        en = "## Quick Start\n\n```bat\nREM Install deps\n:: Check version\ntool --version\n```"
+        zh = "## 快速开始\n\n```bat\nREM 安装依赖\n:: 检查版本\ntool --version\n```"
+        self.assertEqual(CHECK["command_errors"](en, zh), [])
+        self.assertTrue(CHECK["command_errors"](en, zh.replace("tool --version", "tool --help")))
+
+    def test_bilingual_structure_alerts_images_empty_headings_and_extra_commands(self):
+        en = ENGLISH.replace("../assets/", "./assets/")
+        zh = CHINESE.replace("../assets/", "./assets/")
+        self.assertIn("English heading has no visible content: Empty", self.check_pair(en + "\n## Empty\n", zh + "\n## 空节\n"))
+        self.assertEqual(
+            self.check_pair(en + "\n## Parent\n\n### Child\n\nText.\n", zh + "\n## 父节\n\n### 子节\n\n正文。\n"),
+            [],
+        )
+        self.assertIn(
+            "section count, heading levels, or standard section order differ between English and Chinese",
+            self.check_pair(en + "\n## Features\n\n- Fast.\n", zh),
+        )
+        self.assertIn(
+            "alert blocks differ between English and Chinese",
+            self.check_pair(en + "\n> [!NOTE]\n> Caution.\n", zh),
+        )
+        self.assertIn(
+            "content images differ between English and Chinese",
+            self.check_pair(en + "\n![Demo](./assets/opc-fish-project-signature.svg)\n", zh),
+        )
+        usage_en = en + "\n## Usage\n\n```bash\ntool run --ok\n```\n"
+        usage_zh = zh + "\n## 用法\n\n```bash\ntool run --bad\n```\n"
+        self.assertIn("usage commands differ between English and Chinese", self.check_pair(usage_en, usage_zh))
+        tests_en = en + "\n## Tests\n\n```bash\npytest -q\n```\n"
+        tests_zh = zh + "\n## 测试\n\n```bash\npytest -v\n```\n"
+        self.assertIn("tests commands differ between English and Chinese", self.check_pair(tests_en, tests_zh))
+
+    def test_uncommented_directives_and_expanded_secrets(self):
+        en = ENGLISH.replace("../assets/", "./assets/")
+        zh = CHINESE.replace("../assets/", "./assets/")
+        for directive in ("OPTIONAL: Features.", "REQUIRED: Signature.", "To enable: remove markers.", "启用：去掉标记。"):
+            with self.subTest(directive=directive):
+                self.assertIn("English still contains uncommented template instructions", self.check_pair(en + f"\n{directive}\n", zh))
+        self.assertEqual(self.check_pair(en + "\nOptional: extra step.\n", zh), [])
+        for secret in (
+            "DATABASE_URL=postgres://admin:SuperSecretPass99@db.example.com/app",
+            "-----BEGIN CERTIFICATE-----",
+            "gho_" + "A" * 30,
+            "sk-live-" + "B" * 24,
+            "AIza" + "C" * 35,
+        ):
+            with self.subTest(secret=secret[:20]):
+                self.assertTrue(CHECK["secret_errors"]("English", secret), secret)
+        self.assertEqual(
+            CHECK["secret_errors"]("English", "DATABASE_URL=postgres://user:YOUR_PASSWORD@localhost/app"),
+            [],
+        )
+
+    def test_draft_badge_todos_setext_list_guard_and_command_aliases(self):
+        en = ENGLISH.replace("../assets/", "./assets/")
+        zh = CHINESE.replace("../assets/", "./assets/")
+        en_row = next(line for line in en.splitlines() if line.startswith("[![License:"))
+        zh_row = next(line for line in zh.splitlines() if line.startswith("[![License:"))
+        en_draft_slot = en.replace(en_row, "{{TODO: verify badges}}", 1)
+        zh_draft_slot = zh.replace(zh_row, "{{TODO: 核实徽章}}", 1)
+        self.assertTrue(self.check_pair(en_draft_slot, zh_draft_slot, draft=False))
+        self.assertEqual(self.check_pair(en_draft_slot, zh_draft_slot, draft=True), [])
+
+        badge_todo_en = f"[![License: MIT]({CHECK['badge_url']('License', 'MIT')})]" + "({{TODO: verify license}})"
+        badge_todo_zh = f"[![License: MIT]({CHECK['badge_url']('License', 'MIT')})]" + "({{TODO: 核实许可证}})"
+        self.assertTrue(self.check_pair(en.replace(en_row, badge_todo_en, 1), zh.replace(zh_row, badge_todo_zh, 1), draft=False))
+        self.assertEqual(self.check_pair(en.replace(en_row, badge_todo_en, 1), zh.replace(zh_row, badge_todo_zh, 1), draft=True), [])
+
+        # List item before --- is not a Setext heading.
+        with_hr = en + "\n- First item\n---\n"
+        self.assertNotIn("first-item", CHECK["heading_anchors"](with_hr))
+        # Command heading aliases work for both command parity and folding checks.
+        self.assertTrue(
+            CHECK["command_errors"](
+                "## Install\n```sh\npip install x\n```\n## Getting Started\n```sh\nx run\n```",
+                "## 安装方式\n```sh\npip install x\n```\n## 快速上手\n```sh\nx fail\n```",
+            )
+        )
+        self.assertTrue(
+            CHECK["folded_section_errors"](
+                "English",
+                "## Getting Started\n\n<details>\n<summary>Steps</summary>\n\n```sh\nx run\n```\n\n</details>",
+            )
+        )
 
 
 if __name__ == "__main__":

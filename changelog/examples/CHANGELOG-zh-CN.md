@@ -6,11 +6,11 @@
 
 导出 CSV 时可以设置输出分隔符。
 
+[查看未发布变更](https://example.com/example/compare/v1.9.4...release/1.9)
+
 ### 新增功能
 
 - 导出数据行时选择分隔符。
-
-[查看未发布变更](https://example.com/example/compare/v1.9.4...release/1.9)
 
 ## v1.9.4 - 2026-11-25
 

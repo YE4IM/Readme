@@ -328,10 +328,10 @@ To enable: remove the surrounding comment markers and fill verified content. Oth
 -->
 
 <!--
-OPTIONAL: Related projects. Enable only official related repositories already identified by the maintainers.
+OPTIONAL: Related Projects. Enable only official related repositories already identified by the maintainers.
 To enable: remove the surrounding comment markers and fill real links. Otherwise delete this entire block.
 
-## Related projects
+## Related Projects
 
 {{RELATED_PROJECTS}}
 -->

@@ -98,6 +98,22 @@ OPTIONAL: Installation or upgrade instructions. Use a verified download or store
 -->
 
 <!--
+OPTIONAL: Extra platforms, release assets, or checksums. Fold only secondary material, never core change items or the primary install or upgrade command.
+Enable only for assets actually attached to a release or published by the project.
+If a download URL or SHA256 is unknown, omit that cell or column — do not invent filenames, sizes, or hashes.
+To enable: remove the surrounding comment markers and fill verified content. Otherwise delete this entire block.
+
+<details>
+<summary>{{DETAILS_SUMMARY}}</summary>
+
+| File | Platform | SHA256 |
+|---|---|---|
+| [{{ASSET_FILE}}]({{ASSET_DOWNLOAD_URL}}) | {{ASSET_PLATFORM}} | `{{ASSET_SHA256}}` |
+
+</details>
+-->
+
+<!--
 OPTIONAL: Confirmed open issues affecting this version.
 
 ### Known Issues
