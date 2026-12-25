@@ -1,0 +1,49 @@
+name: Checks
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      matrix:
+        os: [ubuntu-latest]
+        python-version: ["3.10", "3.12", "3.13"]
+        include:
+          - os: ubuntu-24.04
+            python-version: "3.8"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Check README templates, docs, and examples
+        run: python3 project/scripts/check-readme.py all
+      - name: Run README checker tests
+        run: python3 project/scripts/test-readme-checks.py
+      - name: Run Release template tests
+        run: python3 releases/scripts/test-release-templates.py
+      - name: Run Changelog template tests
+        run: python3 changelog/scripts/test-changelog-templates.py
+      - name: Verify checkers and tests under C locale (non-UTF-8)
+        env:
+          LC_ALL: C
+          LANG: C
+          PYTHONUTF8: "0"
+          PYTHONCOERCECLOCALE: "0"
+        run: |
+          python3 project/scripts/check-readme.py all
+          python3 project/scripts/test-readme-checks.py
+          python3 releases/scripts/test-release-templates.py
+          python3 changelog/scripts/test-changelog-templates.py

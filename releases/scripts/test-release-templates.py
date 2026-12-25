@@ -2,6 +2,9 @@
 
 import re
 import runpy
+import subprocess
+import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -469,10 +472,24 @@ class ReleaseTemplateTests(unittest.TestCase):
 
     def test_secrets_folding_commands_checksums_alerts_and_split_categories(self):
         check = CHECK["check_release"]
-        # Secrets and connection string credentials are rejected.
-        for secret in ("API_KEY=sk-live-abcdefghijklmnop", "postgres://admin:SuperSecretPass99@db.example.com/app"):
+        # Secrets and connection string credentials are rejected (including prefixed vars and username-less URLs).
+        for secret in (
+            "API_KEY=sk-live-abcdefghijklmnop",
+            "OPENAI_API_KEY=actualSecretValue12345",
+            "DB_PASSWORD=superSecretDbPass99",
+            "STRIPE_SECRET_KEY=sk_live_abcdefghijklmnop",
+            "postgres://admin:SuperSecretPass99@db.example.com/app",
+            "redis://:RealSecret123@redis.example.com:6379",
+            "ASIA1234567890ABCDEF",
+            "glpat-abcdefghijklmnopqrst",
+            "npm_1234567890123456789012345678901234",
+            "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U",
+        ):
             with self.subTest(secret=secret):
                 self.assertTrue(check(f"Summary.\n\n```sh\n{secret}\n```\n\n---\n\n摘要。\n\n```sh\n{secret}\n```"))
+        for safe in ("API_KEY=YOUR_OPENAI_API_KEY", "api_key=your_api_key", "API_KEY=xxxxxxxxxxxx"):
+            with self.subTest(safe=safe):
+                self.assertEqual(check(f"Summary.\n\n```sh\n{safe}\n```\n\n---\n\n摘要。\n\n```sh\n{safe}\n```"), [])
         # Folding core categories or all install steps into <details> fails, while secondary assets <details> passes.
         folded_added = (
             "Summary.\n\n## Added\n\n<details><summary>All</summary>\n\n- Item.\n\n</details>\n\n"
@@ -514,6 +531,274 @@ class ReleaseTemplateTests(unittest.TestCase):
         self.assertTrue(check(split.replace("pull/10", "pull/11", 1)))
         # Reference syntax in inline code is not expanded.
         self.assertEqual(check("Summary `[foo][missing]`.\n\n---\n\n摘要 `[foo][missing]`。\n\n[foo]: https://host/foo"), [])
+
+    def test_release_template_en_zh_optional_blocks_and_placeholders_match(self):
+        halves = TEMPLATE.split("\n---\n")
+        self.assertEqual(len(halves), 2)
+        en_half, zh_half = halves
+        self.assertEqual(PLACEHOLDERS.findall(en_half), PLACEHOLDERS.findall(zh_half))
+        en_optionals = [
+            PLACEHOLDERS.findall(comment.partition("\n\n")[2])
+            for comment in COMMENTS.findall(en_half)
+            if comment.strip().startswith("OPTIONAL:")
+        ]
+        zh_optionals = [
+            PLACEHOLDERS.findall(comment.partition("\n\n")[2])
+            for comment in COMMENTS.findall(zh_half)
+            if comment.strip().startswith("OPTIONAL:")
+        ]
+        self.assertGreaterEqual(len(en_optionals), 10)
+        self.assertEqual(en_optionals, zh_optionals)
+
+    def test_release_cli_smoke(self):
+        script = TEMPLATE_DIR / "scripts" / "check-release-docs.py"
+        prerelease_example = TEMPLATE_DIR / "examples" / "prerelease.md"
+        patch_example = TEMPLATE_DIR / "examples" / "patch.md"
+
+        def run_cli(*args):
+            return subprocess.run(
+                [sys.executable, str(script), "release", *args],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+            )
+
+        ok = run_cli(str(patch_example))
+        self.assertEqual(ok.returncode, 0, ok.stdout + ok.stderr)
+        self.assertEqual(ok.stdout.strip(), "OK")
+
+        pre_ok = run_cli(str(prerelease_example), "--prerelease")
+        self.assertEqual(pre_ok.returncode, 0, pre_ok.stdout + pre_ok.stderr)
+
+        pre_fail = run_cli(str(patch_example), "--prerelease")
+        self.assertEqual(pre_fail.returncode, 1)
+        self.assertIn("FAIL", pre_fail.stdout)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            draft_path = Path(tmp) / "draft.md"
+            draft_path.write_text(
+                "Summary {{TODO: verify}}.\n\n---\n\n摘要 {{TODO: 核实}}。\n",
+                encoding="utf-8",
+            )
+            self.assertEqual(run_cli(str(draft_path)).returncode, 1)
+            self.assertEqual(run_cli(str(draft_path), "--draft").returncode, 0)
+
+            missing = run_cli(str(Path(tmp) / "missing.md"))
+            self.assertEqual(missing.returncode, 1)
+            self.assertIn("FAIL", missing.stdout)
+
+    def test_secret_detection_p0_1_parity(self):
+        check = CHECK["check_release"]
+        for secret in (
+            "sk_live_AbCdEf1234567890",
+            "sk_test_AbCdEf1234567890",
+            "sk-proj-AbCdEf1234567890",
+            "sk-ant-api03-AbCdEf1234567890",
+            "sk-AbCdEf1234567890GhIj",
+            'API_KEY="p@ss!w0rd#1234"',
+            '{"api_key": "r3al$ecret!9999"}',
+            "API_KEY=realSecret12345.",
+            "postgres://user:RealPass99!@db.example.com/app",
+        ):
+            with self.subTest(secret=secret):
+                body = f"Summary.\n\n```text\n{secret}\n```\n\n---\n\n摘要。\n\n```text\n{secret}\n```"
+                self.assertTrue(check(body), secret)
+        for safe in (
+            "sk-live-placeholder12345678",
+            "sk_test_xxxxxxxxxxxxxxxx",
+            "sk-hyphen-identifier-name-here",
+            "API_KEY=YOUR_API_KEY_1",
+            "postgres://user:example_pass@db.example.com/app",
+            "postgres://user:placeholder_pwd@db.example.com/app",
+            "API_KEY=https://example.com/docs/auth",
+            "API_KEY=./config/key.txt",
+            "token: authentication",
+        ):
+            with self.subTest(safe=safe):
+                body = f"Summary.\n\n```text\n{safe}\n```\n\n---\n\n摘要。\n\n```text\n{safe}\n```"
+                self.assertEqual(check(body), [], safe)
+
+    def test_separator_inside_fence_and_indented_fences_and_fenced_checksums(self):
+        check = CHECK["check_release"]
+        # P0-2: --- inside a fenced block must not disable fenced command or folded checks.
+        with_fence_hr = (
+            "Summary.\n\n## Installation & Upgrade\n\n"
+            "```yaml\n---\nkey: value\n```\n\n"
+            "```bash\nnpm i pkg@2.0.0\n```\n\n"
+            "---\n\n"
+            "摘要。\n\n## 安装与升级\n\n"
+            "```yaml\n---\nkey: value\n```\n\n"
+            "```bash\nnpm i pkg@2.0.0\n```"
+        )
+        self.assertEqual(check(with_fence_hr), [])
+        self.assertTrue(check(with_fence_hr.replace("pkg@2.0.0", "pkg@1.0.0", 1)))
+        folded_with_hr = (
+            "Summary.\n\n## Added\n\n<details><summary>Items</summary>\n\n"
+            "```yaml\n---\na: 1\n```\n\n</details>\n\n"
+            "---\n\n"
+            "摘要。\n\n## 新增功能\n\n<details><summary>条目</summary>\n\n"
+            "```yaml\n---\na: 1\n```\n\n</details>"
+        )
+        self.assertTrue(any("folds core items" in err for err in check(folded_with_hr)))
+
+        # P1-4: 4-space list-indented fences hide --- and comment directives inside examples.
+        indented_fence = (
+            "Summary.\n\n## Added\n\n- Example:\n\n"
+            "    ```md\n    ---\n    <!-- OPTIONAL: demo -->\n    ```\n\n"
+            "---\n\n"
+            "摘要。\n\n## 新增功能\n\n- 示例：\n\n"
+            "    ```md\n    ---\n    <!-- OPTIONAL: demo -->\n    ```"
+        )
+        self.assertEqual(check(indented_fence), [])
+
+        # P1-5: SHA256 checksums inside fenced blocks are compared across EN and ZH.
+        sha_a = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        sha_b = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+        fenced_sha = (
+            "Summary.\n\n## Installation & Upgrade\n\n1. [Download](https://host/v1/app.zip)\n\n"
+            f"<details><summary>SHA256</summary>\n\n```text\n{sha_a}  app.zip\n```\n\n</details>\n\n"
+            "---\n\n"
+            "摘要。\n\n## 安装与升级\n\n1. [下载](https://host/v1/app.zip)\n\n"
+            f"<details><summary>校验和</summary>\n\n```text\n{sha_a}  app.zip\n```\n\n</details>"
+        )
+        self.assertEqual(check(fenced_sha), [])
+        self.assertTrue(check(fenced_sha.replace(sha_a, sha_b, 1)))
+
+    def test_urls_html_openings_and_linked_language_headings(self):
+        check = CHECK["check_release"]
+        # Balanced parens in Markdown URLs.
+        paren_url = "https://host/releases/download/v1.0/app_(x64).zip"
+        paren_doc = (
+            f"Summary.\n\n## Installation & Upgrade\n\n1. [Windows]({paren_url})\n\n"
+            f"---\n\n摘要。\n\n## 安装与升级\n\n1. [Windows]({paren_url})"
+        )
+        self.assertEqual(check(paren_doc), [])
+        self.assertTrue(check(paren_doc.replace("app_(x64).zip", "app_(arm64).zip", 1)))
+        self.assertTrue(
+            any(
+                "must not use relative link or image paths" in err
+                for err in check("Summary.\n\n[Win](app_(x64).zip)\n\n---\n\n摘要。\n\n[Win](app_(x64).zip)")
+            )
+        )
+
+        # <a href> asset/shared links are extracted in section_facts.
+        html_a = (
+            'Summary.\n\n## Installation & Upgrade\n\n<a href="https://host/releases/download/v1/app.zip">Download</a>\n\n'
+            '---\n\n摘要。\n\n## 安装与升级\n\n<a href="https://host/releases/download/v1/app.zip">下载</a>'
+        )
+        self.assertEqual(check(html_a), [])
+        self.assertTrue(check(html_a.replace("v1/app.zip", "v2/app.zip", 1)))
+
+        # Unquoted HTML attrs and <video> src/poster are checked for relative paths.
+        for bad_html in (
+            "<img src=assets/demo.png alt=demo>",
+            "<a href=docs/guide.md>Guide</a>",
+            '<video src="demo.mp4" poster="https://host/thumb.png"></video>',
+            '<video src="https://host/demo.mp4" poster=thumb.png></video>',
+        ):
+            with self.subTest(bad_html=bad_html):
+                self.assertTrue(
+                    any(
+                        "must not use relative link or image paths" in err
+                        for err in check(f"Summary.\n\n{bad_html}\n\n---\n\n摘要。\n\n{bad_html}")
+                    ),
+                    bad_html,
+                )
+        abs_video = '<video src="https://host/demo.mp4" poster="https://host/thumb.png"></video>'
+        self.assertEqual(check(f"Summary.\n\n{abs_video}\n\n---\n\n摘要。\n\n{abs_video}"), [])
+
+        # Opening image, opening language switch, and linked language heading are rejected.
+        self.assertIn(
+            "English release notes must begin with a summary",
+            check("![Demo](https://host/demo.png)\n\n---\n\n摘要。"),
+        )
+        for switch in ("[English](#english) | [中文](#中文)", "**English** · [简体中文](#简体中文)", "[中文](#中文)"):
+            with self.subTest(switch=switch):
+                errors = check(f"{switch}\n\nSummary.\n\n---\n\n摘要。")
+                self.assertTrue(any("language switch" in err for err in errors), errors)
+        self.assertIn(
+            "English release notes contain a language or version heading",
+            check("Summary.\n\n## [English](https://host/en)\n\n- A.\n\n---\n\n摘要。\n\n## 概述\n\n- A。"),
+        )
+
+    def test_p2_parser_hardening_and_release_specific_fixes(self):
+        check = CHECK["check_release"]
+        # CRLF normalization.
+        crlf = "Summary.\r\n\r\n## Fixed\r\n\r\n- Fix #1.\r\n\r\n---\r\n\r\n摘要。\r\n\r\n## 问题修复\r\n\r\n- 修复 #1。\r\n"
+        self.assertEqual(check(crlf), [])
+
+        # Unclosed HTML comment is reported explicitly.
+        unclosed = "Summary.\n\n<!-- unclosed comment\n\n---\n\n摘要。"
+        self.assertTrue(any("unclosed HTML comment" in err for err in check(unclosed)))
+
+        # Multiline PowerShell backtick continuation inside ```console keeps ps_mode across lines.
+        ps_en = (
+            "Summary.\n\n## Installation & Upgrade\n\n```console\n"
+            "PS> Invoke-WebRequest `\n  -Uri https://host/install.ps1 `\n  -OutFile install.ps1\n```"
+        )
+        ps_zh = (
+            "摘要。\n\n## 安装与升级\n\n```console\n"
+            "PS> Invoke-WebRequest `\n  -Uri https://host/install.ps1 `\n  -OutFile install.ps1\n```"
+        )
+        self.assertEqual(check(ps_en + "\n---\n" + ps_zh), [])
+        self.assertTrue(check(ps_en + "\n---\n" + ps_zh.replace("install.ps1", "other.ps1", 2)))
+
+        # folded_section_errors recognizes fence language first token (```text title="...").
+        folded_text_title = (
+            'Summary.\n\n## Added\n\n```text title="preview"\nhello\n```\n\n'
+            "<details><summary>Details</summary>\n\n- Real item.\n\n</details>\n\n"
+            '---\n\n摘要。\n\n## 新增功能\n\n```text title="preview"\nhello\n```\n\n'
+            "<details><summary>详情</summary>\n\n- 实际条目。\n\n</details>"
+        )
+        self.assertTrue(any("folds core items" in err for err in check(folded_text_title)))
+
+        # Reference link label whitespace normalization.
+        ref_ws = (
+            "Summary.\n\n## Full Changelog\n\n- [Full Changelog][full   changelog]\n\n"
+            "---\n\n摘要。\n\n## 完整变更日志\n\n- [完整变更日志][Full Changelog]\n\n"
+            "[  full   changelog ]: https://host/compare/v1...v2"
+        )
+        self.assertEqual(check(ref_ws), [])
+
+        # Normal HTML comments mentioning optional/required do not trigger template residue.
+        normal_comment = (
+            "Summary.\n\n<!-- This flag is optional for users; required only in legacy mode. -->\n\n"
+            "---\n\n摘要。"
+        )
+        self.assertEqual(check(normal_comment), [])
+        self.assertIn(
+            "template instructions remain",
+            check("Summary.\n\n<!-- OPTIONAL: remove before publishing -->\n\n---\n\n摘要。"),
+        )
+
+        # warning_errors allows whitespace-only blank lines before WARNING.
+        ws_warning = "Summary.\n\n   \n> [!WARNING]\n> Pre-release.\n\n---\n\n摘要。\n\n\t\n> [!WARNING]\n> 预发布。"
+        self.assertEqual(check(ws_warning, prerelease=True), [])
+
+        # Breaking Changes inspects ALL **Migration:** blocks and supports 4-space indented steps.
+        multi_mig_ok = (
+            "Summary.\n\n## Breaking Changes\n\n"
+            "- First change.\n\n  **Migration:**\n\n    1. Step A.\n\n"
+            "- Second change.\n\n  **Migration:**\n\n    1. Step B.\n\n"
+            "---\n\n摘要。\n\n## 破坏性变更\n\n"
+            "- 变更一。\n\n  **迁移步骤：**\n\n    1. 步骤 A。\n\n"
+            "- 变更二。\n\n  **迁移步骤：**\n\n    1. 步骤 B。"
+        )
+        self.assertEqual(check(multi_mig_ok), [])
+        multi_mig_bad = multi_mig_ok.replace("    1. Step B.", "    Just update config.")
+        self.assertTrue(any("needs numbered migration steps" in err for err in check(multi_mig_bad)))
+
+        # Duplicate standard category headings are flagged (including Chinese aliases).
+        dup_en = (
+            "Summary.\n\n## Fixed\n\n- A.\n\n## Fixed\n\n- B.\n\n"
+            "---\n\n摘要。\n\n## 问题修复\n\n- A。\n\n## 问题修复\n\n- B。"
+        )
+        self.assertTrue(any("duplicate category heading" in err for err in check(dup_en)))
+        dup_alias = (
+            "Summary.\n\n## Changed\n\n- A.\n\n## Fixed\n\n- B.\n\n"
+            "---\n\n摘要。\n\n## 行为变更\n\n- A。\n\n## 优化与改进\n\n- B。"
+        )
+        self.assertTrue(any("duplicate category heading" in err for err in check(dup_alias)))
 
 
 if __name__ == "__main__":

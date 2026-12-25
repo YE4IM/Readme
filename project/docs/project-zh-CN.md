@@ -24,13 +24,14 @@ Agent 写 README 的工作流程和规范都在 [project-agent-instructions.md](
 | `scripts/check-readme.py` | 检查一份成稿，并检查两份模板是否仍然对齐。 |
 | `scripts/test-readme-checks.py` | README 检查器与模板的回归测试。 |
 | `assets/` | 署名图片。 |
-| `docs/` | 这对仓库说明。 |
+| `docs/` | 这对纯文档说明成稿。 |
+| `examples/` | 完整的 CLI 工具示例（`cli-tool/`）与上游 Fork 示例（`fork-project/`）。 |
 
 ## 快速开始
 
 1. 打开[写作规范](../project-agent-instructions.md)。
 2. 选择[英文模板](../templates/readme-template.md)或[中文模板](../templates/readme-zh-CN-template.md)。
-3. 阅读本成稿和[英文成稿](./project.md)，了解纯文档项目的写法。
+3. 阅读本成稿和[英文成稿](./project.md)了解纯文档项目的写法，或查看[CLI 工具示例](../examples/cli-tool/README-zh-CN.md)与[上游 Fork 示例](../examples/fork-project/README-zh-CN.md)。
 
 ## 检查
 
@@ -41,7 +42,7 @@ python3 scripts/check-readme.py all
 python3 scripts/test-readme-checks.py
 ```
 
-第一条命令会检查两份模板、这对 README，以及仓库根目录的 README 成稿，第二条运行回归测试（也可在仓库根目录运行 `python3 project/scripts/check-readme.py all` 与 `python3 project/scripts/test-readme-checks.py`）。运行这些 README 检查需要 Python 3.8 或更高版本。
+第一条命令会检查两份模板、这对 README、仓库根目录的 README 成稿以及 `examples/` 示例，第二条运行回归测试（也可在仓库根目录运行 `python3 project/scripts/check-readme.py all` 与 `python3 project/scripts/test-readme-checks.py`）。运行这些 README 检查需要 Python 3.8 或更高版本。
 
 ## 徽章配色示例
 
@@ -49,9 +50,9 @@ python3 scripts/test-readme-checks.py
 
 ## 署名
 
-生成的 README 在全文最上方、标题之前居中显示下面的署名。点击图片打开 [opc.fish](https://opc.fish)。中英文使用同一组图、同一个链接。浅色主题用透明底、墨色字的那张。深色主题用透明底、浅色字的那张。两张图都保持原文件，不要改颜色。它是维护者署名，不是项目 Logo。
+生成的 README 在全文最上方、标题之前居中显示下面的署名。点击图片打开 [opc.fish](https://opc.fish)。中英文使用同一组图、同一个链接。浅色主题用透明底、墨色字的那张。深色主题用透明底、浅色字的那张。两张图都保持原文件，不要改颜色。它是维护者署名，不是项目 Logo。长期独立维护的上游 Fork 或派生项目保留顶部署名，同时在「概述」中说明上游来源并在「致谢」中致谢上游；仅为向上游提 PR 的临时 Fork 或未改动镜像不套用本规范与署名。
 
-本文件顶部用的是仓库里的这两张图。新的 README 使用下面这块远程地址。图片地址故意跟着 `main`。若要冻结，把两张 SVG 复制进目标仓库，改成相对路径，并在交付说明里写明。
+本文件顶部用的是仓库里的这两张图。新的 README 使用下面这块远程地址。图片地址故意跟着 `main`。若要冻结，把两张 SVG 复制进目标仓库的 `assets/` 目录，改成相对路径，改用 `--signature local` 校验，并在交付说明里写明。
 
 ```html
 <p align="center">

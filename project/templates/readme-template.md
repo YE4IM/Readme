@@ -3,7 +3,7 @@ REQUIRED: OPC.FISH signature. Center this picture at the top of every generated 
 It is the maintainer signature, not a project logo, badge, or exhibit. Do not move it below the title, redraw, crop, or replace it.
 Delete this comment from the delivered README. Keep both image addresses and the link.
 Alt text may be translated. Width stays 720.
-In a publishable README, replace template fields even inside code fences and remove editorial TODOs. Local anchors and official translated docs may use equivalent destinations.
+In a publishable README, replace template fields even inside code fences and remove editorial TODOs. In-page anchors may use equivalent targets, and only Platform badges may link to different-language official or local docs.
 -->
 
 <p align="center">
@@ -34,7 +34,7 @@ The OPC.FISH signature stays at the top of the file, before the title. Do not re
 <!--
 REQUIRED: Include each verified category in order: License, Version, Language, Platform, once each. If none applies, use only Source: Repository linked to the verified repository homepage.
 Use static Shields.io flat badges with the specified background colors so both the label and value appear in white. See the required badges section in project-agent-instructions.md for values, platform names, colors and link destinations.
-Replace the field below with 1–4 linked badges on one line, separated by single spaces. Copy the exact Markdown row to both languages.
+Replace the field below with 1–4 linked badges on one line, separated by single spaces. Keep the same badge order, categories, values, and image URLs in both languages; in-page anchors (such as #license / #许可证) may use equivalent targets, and only the Platform badge may link to different-language official or local documentation for the same topic.
 -->
 
 {{BADGE_ROW}}
@@ -77,7 +77,7 @@ To enable: remove the surrounding comment markers and write the list from the he
 
 {{OVERVIEW}}
 
-<!-- Keep this section short. One or two paragraphs. Then go to Requirements, Installation, and Quick Start. -->
+<!-- Keep this section short. One or two paragraphs. If this repository is a fork, port, rewrite, or other derivative of an upstream project, add one factual sentence noting the upstream origin and how this project differs (keep formal thanks in Acknowledgments). Then go to Requirements, Installation, and Quick Start. -->
 
 <!--
 OPTIONAL: Note. Use this only for a real limitation the reader must see before installing.
@@ -319,7 +319,8 @@ To enable: remove the surrounding comment markers and fill real links. Otherwise
 -->
 
 <!--
-OPTIONAL: Acknowledgments or citation. Enable only if credit or academic citation is actually required or requested.
+OPTIONAL: Acknowledgments or citation. REQUIRED if this repository is a fork, port, rewrite, or other derivative of an upstream project; otherwise enable only when credit or academic citation is required or requested.
+For upstream forks/derivatives, include: the upstream project name, a verified link to the upstream repository/homepage (identical in both languages), and explicit thanks to the upstream project and its original authors/maintainers. When verified in the repo, add derivation scope/key differences and upstream copyright/license notice. Never fabricate missing facts; mark gaps with {{TODO: ...}} in a draft.
 To enable: remove the surrounding comment markers and fill verified content. Otherwise delete this entire block.
 
 ## Acknowledgments
@@ -340,10 +341,8 @@ To enable: remove the surrounding comment markers and fill real links. Otherwise
 
 ## License
 
-{{LICENSE_NAME}}. {{LICENSE_SOURCE}}
+{{LICENSE_STATEMENT}}
 
 <!--
-Link the applicable license file in LICENSE_SOURCE. If the project has only an explicit declaration, identify its source and omit the file link. Omit this section when neither exists. Note verified scope for separately licensed packages.
+Prefer a concise single link such as `[MIT License](./LICENSE).` when a standalone license file exists. If the project has only an explicit declaration, write the license name and identify its source without a file link. Omit this section when neither exists. Note verified scope for separately licensed packages or upstream code.
 -->
-
-

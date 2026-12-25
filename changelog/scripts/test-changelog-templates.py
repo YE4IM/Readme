@@ -365,33 +365,54 @@ class ChangelogTemplateTests(unittest.TestCase):
         with TemporaryDirectory() as tmp:
             en, zh, combined = [Path(tmp) / name for name in ("en.md", "zh.md", "both.md")]
             source = "## v2 - 2026-02-01\n\nSummary.\n\n~~~md\n---\n~~~"
-            en.write_text(source)
-            zh.write_text(source.replace("Summary.", "摘要。"))
-            combined.write_text(en.read_text() + "\n\n---\n\n" + zh.read_text())
+            en.write_text(source, encoding="utf-8")
+            zh.write_text(source.replace("Summary.", "摘要。"), encoding="utf-8")
+            combined.write_text(
+                en.read_text(encoding="utf-8") + "\n\n---\n\n" + zh.read_text(encoding="utf-8"),
+                encoding="utf-8",
+            )
             def run(*args):
-                return subprocess.run([sys.executable, "-B", str(TEMPLATE_DIR / "scripts/check-release-docs.py"),
-                                       "changelog", *args], capture_output=True, text=True)
+                return subprocess.run(
+                    [sys.executable, "-B", str(TEMPLATE_DIR / "scripts/check-release-docs.py"),
+                     "changelog", *args],
+                    capture_output=True,
+                    text=True,
+                    encoding="utf-8",
+                )
             for args in ((en,), (en, zh), (combined, "--bilingual")):
                 result = run(*args)
                 self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
-            combined.write_text(en.read_text() + "\n---\n" + zh.read_text().replace("v2", "v3"))
+            combined.write_text(
+                en.read_text(encoding="utf-8") + "\n---\n" + zh.read_text(encoding="utf-8").replace("v2", "v3"),
+                encoding="utf-8",
+            )
             self.assertNotEqual(run(combined, "--bilingual").returncode, 0)
             # Markdown reference labels are shared by the entire bilingual document.
             release = "## [v2] - 2026-02-01\nSummary.\n"
-            combined.write_text(release + "\n---\n" + release + "\n[v2]: https://host/tag/v2")
+            combined.write_text(
+                release + "\n---\n" + release + "\n[v2]: https://host/tag/v2",
+                encoding="utf-8",
+            )
             self.assertEqual(run(combined, "--bilingual").returncode, 0)
-            combined.write_text(combined.read_text().replace("---", "[V2]: https://host/other\n\n---"))
+            combined.write_text(
+                combined.read_text(encoding="utf-8").replace("---", "[V2]: https://host/other\n\n---"),
+                encoding="utf-8",
+            )
             self.assertNotEqual(run(combined, "--bilingual").returncode, 0)
             # Missing or extra --- separators and language headings fail with exit code 1 and FAIL prefix.
             for invalid in (
-                en.read_text(),
-                en.read_text() + "\n---\n" + zh.read_text() + "\n---\nExtra.",
-                "# English\n\n" + en.read_text() + "\n---\n# 中文\n\n" + zh.read_text(),
+                en.read_text(encoding="utf-8"),
+                en.read_text(encoding="utf-8") + "\n---\n" + zh.read_text(encoding="utf-8") + "\n---\nExtra.",
+                "# English\n\n" + en.read_text(encoding="utf-8") + "\n---\n# 中文\n\n" + zh.read_text(encoding="utf-8"),
             ):
-                combined.write_text(invalid)
+                combined.write_text(invalid, encoding="utf-8")
                 res = run(combined, "--bilingual")
                 self.assertEqual(res.returncode, 1)
                 self.assertTrue(res.stdout.startswith("FAIL "), res.stdout)
+            # --bilingual with a second file fails argument validation BEFORE reading nonexistent files.
+            mutual = run(Path(tmp) / "nonexistent-en.md", Path(tmp) / "nonexistent-zh.md", "--bilingual")
+            self.assertEqual(mutual.returncode, 2)
+            self.assertIn("--bilingual accepts a single file", mutual.stderr)
 
     def test_utf8_bom_and_zh_template_comments_and_prose_optional(self):
         # UTF-8 BOM does not hide the first version heading.
@@ -489,6 +510,126 @@ class ChangelogTemplateTests(unittest.TestCase):
         self.assertTrue(entries("## v1.0.0 - 2026-11-26\n\nSummary {{todo: check}}.", draft=False)[1])
         self.assertEqual(entries("## v1.0.0 - 2026-11-26\n\nSummary {{todo: check}}.", draft=True)[1], [])
         self.assertTrue(entries("## v1.0.0 - 2026-11-26\n\n启用：去掉注释。", draft=False)[1])
+
+    def test_bilingual_changelog_helper_and_error_preservation(self):
+        check_bi = CHECK["check_bilingual_changelog"]
+        valid = (
+            "## v2.0.0 - 2026-02-01\n\nSummary.\n\n```yaml\n---\na: 1\n```\n\n"
+            "---\n\n"
+            "## v2.0.0 - 2026-02-01\n\n摘要。\n\n```yaml\n---\na: 1\n```"
+        )
+        self.assertEqual(check_bi(valid), [])
+        # CRLF works in single-file bilingual changelogs.
+        self.assertEqual(check_bi(valid.replace("\n", "\r\n")), [])
+        # Wrong --- count still preserves residue, secret, ref, and unclosed comment errors.
+        broken = (
+            "<!-- OPTIONAL: remove -->\n"
+            "## [v2] - 2026-02-01\n\n"
+            "API_KEY=sk-proj-AbCdEf1234567890\n\n"
+            "[v2]: https://host/a\n"
+            "[V2]: https://host/b\n"
+            "<!-- unclosed"
+        )
+        errs = check_bi(broken)
+        self.assertTrue(any("unclosed HTML comment" in err for err in errs), errs)
+        self.assertTrue(any("template instructions remain" in err for err in errs), errs)
+        self.assertTrue(any("live-secret" in err for err in errs), errs)
+        self.assertTrue(any("duplicate link definition" in err for err in errs), errs)
+        self.assertTrue(any("one --- separator" in err for err in errs), errs)
+
+    def test_orphan_headings_duplicate_categories_monorepo_prerelease_and_status(self):
+        entries = CHECK["changelog_entries"]
+        # Orphan ### or #### before first ## version heading fails.
+        for orphan in (
+            "# Changelog\n\n### Stray\n\n- A.\n\n## v1.0.0 - 2026-01-01\n\nSummary.",
+            "# Changelog\n\n#### Deep Stray\n\n- A.\n\n## v1.0.0 - 2026-01-01\n\nSummary.",
+            "### Only Orphan\n\n- A.",
+        ):
+            with self.subTest(orphan=orphan):
+                errs = entries(orphan, draft=False)[1]
+                self.assertTrue(any("before first version section" in err for err in errs), errs)
+
+        # Duplicate standard category headings in the same version fail; across versions pass.
+        dup_same = "## v1.0.0 - 2026-01-01\n\nSummary.\n\n### Fixed\n\n- A.\n\n### Fixed\n\n- B."
+        self.assertTrue(any("duplicate category heading" in err for err in entries(dup_same, draft=False)[1]))
+        dup_alias = "## v1.0.0 - 2026-01-01\n\n摘要。\n\n### 行为变更\n\n- A。\n\n### 优化与改进\n\n- B。"
+        self.assertTrue(any("duplicate category heading" in err for err in entries(dup_alias, draft=False)[1]))
+        across_versions = (
+            "## v1.1.0 - 2026-02-01\n\nSummary.\n\n### Fixed\n\n- B.\n\n"
+            "## v1.0.0 - 2026-01-01\n\nSummary.\n\n### Fixed\n\n- A."
+        )
+        self.assertEqual(entries(across_versions, draft=False)[1], [])
+
+        # Monorepo package names with dev/beta/preview do not falsely trigger prerelease; pre token does.
+        for stable_pkg in (
+            "@scope/dev-tools@1.2.3",
+            "my-beta-pkg@1.0.0",
+            "acme-preview@2.0.0",
+            "@org/nightly-runner@3.1.0",
+        ):
+            with self.subTest(stable_pkg=stable_pkg):
+                self.assertEqual(entries(f"## {stable_pkg} - 2026-02-01\n\nSummary.", draft=False)[1], [])
+        for pre_ver in (
+            "v2.0.0-pre.1",
+            "v2.0.0-pre",
+            "@scope/dev-tools@1.2.3-rc.1",
+            "my-beta-pkg@2.0.0-pre.1",
+        ):
+            with self.subTest(pre_ver=pre_ver):
+                errs = entries(f"## {pre_ver} - 2026-02-01\n\nSummary.", draft=False)[1]
+                self.assertTrue(any("WARNING" in err for err in errs), errs)
+
+        # Status labels with brackets or leading hyphens are parsed properly.
+        warning = "\n\n> [!WARNING]\n> Pre-release."
+        for status in ("[Pre-release]", "- Pre-release", "— [预发布]", "（预发布）"):
+            with self.subTest(status=status):
+                heading = f"## train-42 - 2026-02-01 {status}\n\nSummary."
+                self.assertTrue(entries(heading, draft=False)[1])
+                self.assertEqual(entries(heading + warning, draft=False)[1], [])
+        for bad_stable in ("[Stable]", "- Stable", "— 稳定版"):
+            with self.subTest(bad_stable=bad_stable):
+                heading = f"## v2.0.0-rc.1 - 2026-02-01 {bad_stable}\n\nSummary.{warning}"
+                errs = entries(heading, draft=False)[1]
+                self.assertTrue(any("stable label" in err for err in errs), errs)
+
+    def test_p2_crlf_unclosed_comment_powershell_checksums_and_migrations(self):
+        entries = CHECK["changelog_entries"]
+        # CRLF and unclosed HTML comment.
+        self.assertEqual(entries("## v1.0.0 - 2026-02-01\r\n\r\nSummary.\r\n", draft=False)[1], [])
+        self.assertTrue(
+            any("unclosed HTML comment" in err for err in entries("## v1.0.0 - 2026-02-01\n\nSummary.\n\n<!-- open", draft=False)[1])
+        )
+        # Normal comment mentioning optional/required does not false-positive.
+        self.assertEqual(
+            entries("## v1.0.0 - 2026-02-01\n\n<!-- This entry is optional; required by CI. -->\n\nSummary.", draft=False)[1],
+            [],
+        )
+        # Multiline PowerShell continuation inside ```console is compared across languages.
+        ps_en = (
+            "## v1.0.0 - 2026-02-01\n\nSummary.\n\n### Installation & Upgrade\n\n```console\n"
+            "PS> Invoke-WebRequest `\n  -Uri https://host/install.ps1 `\n  -OutFile install.ps1\n```"
+        )
+        ps_zh = (
+            "## v1.0.0 - 2026-02-01\n\n摘要。\n\n### 安装与升级\n\n```console\n"
+            "PS> Invoke-WebRequest `\n  -Uri https://host/install.ps1 `\n  -OutFile install.ps1\n```"
+        )
+        self.assertEqual(CHECK["check_changelog"]([("en", ps_en), ("zh", ps_zh)]), [])
+        self.assertTrue(CHECK["check_changelog"]([("en", ps_en), ("zh", ps_zh.replace("install.ps1", "other.ps1", 2))]))
+        # Fenced SHA256 checksums are compared across languages.
+        sha_a = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        sha_b = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+        cs_en = f"## v1.0.0 - 2026-02-01\n\nSummary.\n\n### Installation & Upgrade\n\n```text\n{sha_a}  app.zip\n```"
+        cs_zh = f"## v1.0.0 - 2026-02-01\n\n摘要。\n\n### 安装与升级\n\n```text\n{sha_a}  app.zip\n```"
+        self.assertEqual(CHECK["check_changelog"]([("en", cs_en), ("zh", cs_zh)]), [])
+        self.assertTrue(CHECK["check_changelog"]([("en", cs_en), ("zh", cs_zh.replace(sha_a, sha_b))]))
+        # Multiple **Migration:** blocks + 4-space indented numbered steps.
+        mig_ok = (
+            "## v2.0.0 - 2026-02-01\n\nSummary.\n\n### Breaking Changes\n\n"
+            "- First.\n\n  **Migration:**\n\n    1. Step A.\n\n"
+            "- Second.\n\n  **Migration:**\n\n    1. Step B."
+        )
+        self.assertEqual(entries(mig_ok, draft=False)[1], [])
+        self.assertTrue(entries(mig_ok.replace("    1. Step B.", "    No step."), draft=False)[1])
 
 
 if __name__ == "__main__":
