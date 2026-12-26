@@ -30,7 +30,7 @@
 2. 请 Agent 先核对项目事实，再填写配套模板并删除未使用的章节。
 3. 根据文档类型交付。项目 README 分别保存为 `README.md` 和 `README-zh-CN.md`，发布说明以一篇双语正文填入 GitHub Releases，变更日志则将版本条目加入项目的变更日志。
 
-编写项目 README 时，两份文件都在标题上方居中显示 OPC.FISH 署名。简介下方使用同一行 1–4 枚可点击的 Shields.io 静态徽章，按 `License`、`Version`、`Language`、`Platform` 的顺序列出有依据的类别（中英文保持相同的类别、取值与图片地址，允许本地化本页锚点与同主题官方 `Platform` 文档）。四类均无法核实时，使用 `Source: Repository`。发布前检查双语成稿。[徽章规则](./project/project-agent-instructions.md#必填徽章) · [纯文档示例（EN）](./project/docs/project.md) · [纯文档示例（ZH）](./project/docs/project-zh-CN.md) · [CLI 示例](./project/examples/cli-tool/README-zh-CN.md) · [Fork 示例](./project/examples/fork-project/README-zh-CN.md)
+编写项目 README 时，两份文件都在标题上方居中显示 OPC.FISH 署名。简介下方使用同一行 1–4 枚可点击的 Shields.io 静态徽章，按 `License`、`Version`、`Language`、`Platform` 的顺序列出有依据的类别（中英文保持相同的类别、取值与图片地址，允许本地化本页锚点与同主题官方或本地 `Platform` 文档）。四类均无法核实时，使用 `Source: Repository`。发布前检查双语成稿。[徽章规则](./project/project-agent-instructions.md#必填徽章) · [纯文档示例（EN）](./project/docs/project.md) · [纯文档示例（ZH）](./project/docs/project-zh-CN.md) · [CLI 示例](./project/examples/cli-tool/README-zh-CN.md) · [Fork 示例](./project/examples/fork-project/README-zh-CN.md)
 
 **徽章配色示例**
 
@@ -68,8 +68,8 @@ python3 releases/scripts/test-release-templates.py
 python3 releases/scripts/check-release-docs.py release /path/to/release.md
 ```
 
-- **结构与安全检查**：测试用固定样本渲染 Release 模板。Release 正文强制在同一篇内以 `---` 分隔双语交付。检查器强制「Breaking Changes / 破坏性变更」排在亮点展示和其他变更分类之前，禁止除 `#...` 锚点外的相对路径，并扫描密钥与折叠的核心变更或主安装步骤。
-- **双语对等检查**：比较两侧分类集合（支持拆分写的 `Deprecated` / `Removed` 与 `已弃用` / `已移除`）、列表条数、可见警示（`WARNING` 至多一条且须紧跟摘要）、事项编号、贡献者 handle、围栏命令、校验和、可识别的共享下载、PR/Issue 或比较链接（含直接粘贴的裸地址），以及两侧都启用亮点展示时的图片地址。Added、Fixed、Security 等的完整先后不由脚本强制。
+- **结构与安全检查**：测试用固定样本渲染 Release 模板。Release 正文强制在同一篇内以 `---` 分隔双语交付。检查器强制「Breaking Changes / 破坏性变更」排在亮点展示和其他变更分类之前，禁止除 `#...` 锚点外的相对路径与图片空 `alt`，并扫描密钥与折叠的核心变更或主安装步骤。
+- **双语对等检查**：比较两侧已启用分类及其顺序（支持拆分写的 `Deprecated` / `Removed` 与 `已弃用` / `已移除`）、列表条数、可见原生提示块（`WARNING` 至多一条且须紧跟摘要）、事项编号、贡献者 handle、围栏命令（含未标语言围栏）、校验和、可识别的共享下载、PR/Issue 或比较链接（含直接粘贴的裸地址），以及两侧都启用亮点展示时的图片与媒体地址。脚本不强制 Added、Fixed、Security 等的全局固定先后，仅要求中英顺序一致。
 - **参数与人工核对**：预发布稿加上 `--prerelease` 检查两种语言摘要后是否都有警示；事实或必要升级步骤待核对时可加 `--draft` 保留编辑用 TODO，定稿时去掉该参数再检查。自定义分类译名、本地化指南、命令与事实含义仍需结合发布证据核对；可识别的直接下载链接（含无扩展名安装包）须指向相同产物。交付时记录文案就绪状态和实际公开状态。
 
 ### 变更日志
@@ -80,7 +80,7 @@ python3 changelog/scripts/check-release-docs.py changelog /path/to/CHANGELOG.md 
 ```
 
 - **输入模式与参数**：单语言 CHANGELOG 只传一个文件路径；单篇双语且两部分用独立一行的 `---` 分隔时，加 `--bilingual`（两部分共用整篇文件的引用式链接定义，同一版本链接只需定义一次）。待核对草稿可加 `--draft`，公开日期未核实而保留日期 TODO 时也要加。
-- **共用检查与标题规则**：对分类、警示、密钥、折叠、命令、校验和、贡献者 handle 和共享链接的比较与发布说明检查相同，拦截版本节后出现的一级标题以及 `--bilingual` 模式下的语言标题，也不强制 Added、Fixed、Security 的完整先后。
+- **共用检查与标题规则**：对分类与顺序、原生提示块、图片空 `alt`、密钥、折叠、命令（含未标语言围栏）、校验和、贡献者 handle 和共享链接的检查与发布说明检查相同；拦截重复或错位的一级标题以及 `--bilingual` 模式下的语言标题和语言切换行；不强制 Added、Fixed、Security 的全局固定先后，仅要求中英顺序一致。
 - **日期顺序与发布状态**：已发布版本支持短横线或括号包围的 ISO 日期，日期后可带 `Pre-release` 这类标签，按日期从新到旧排列且允许同日多个版本（按版本线分段而非按公开发布日全局排序会报顺序错误）。带显式预发布标签的自定义版本号也必须有警示，两种语言的发布状态须一致，`Unreleased` 不写日期。
 - **人工核对**：版本标题、迁移步骤和日期仍需对照仓库人工核对。局部更新分别报告新条目和全文件的检查结果，发布前分列文案就绪状态和实际公开状态。
 

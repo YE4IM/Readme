@@ -11,39 +11,75 @@ permissions:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   verify:
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    defaults:
+      run:
+        shell: bash
     strategy:
       matrix:
         os: [ubuntu-latest]
         python-version: ["3.10", "3.12", "3.13"]
         include:
-          - os: ubuntu-24.04
+          - os: ubuntu-22.04
             python-version: "3.8"
+          - os: windows-latest
+            python-version: "3.12"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python-version }}
       - name: Check README templates, docs, and examples
-        run: python3 project/scripts/check-readme.py all
+        run: python project/scripts/check-readme.py all
+      - name: Check Release and Changelog examples
+        run: |
+          python releases/scripts/check-release-docs.py release releases/examples/initial.md
+          python releases/scripts/check-release-docs.py release releases/examples/patch.md
+          python releases/scripts/check-release-docs.py release releases/examples/prerelease.md --prerelease
+          python releases/scripts/check-release-docs.py release releases/examples/stable-after-rc.md
+          python changelog/scripts/check-release-docs.py changelog changelog/examples/CHANGELOG.md changelog/examples/CHANGELOG-zh-CN.md
+          python changelog/scripts/check-release-docs.py changelog changelog/examples/CHANGELOG-rc-history.md changelog/examples/CHANGELOG-rc-history-zh-CN.md
       - name: Run README checker tests
-        run: python3 project/scripts/test-readme-checks.py
+        run: python project/scripts/test-readme-checks.py
       - name: Run Release template tests
-        run: python3 releases/scripts/test-release-templates.py
+        run: python releases/scripts/test-release-templates.py
       - name: Run Changelog template tests
-        run: python3 changelog/scripts/test-changelog-templates.py
+        run: python changelog/scripts/test-changelog-templates.py
       - name: Verify checkers and tests under C locale (non-UTF-8)
+        if: runner.os != 'Windows'
         env:
           LC_ALL: C
           LANG: C
           PYTHONUTF8: "0"
           PYTHONCOERCECLOCALE: "0"
         run: |
-          python3 project/scripts/check-readme.py all
-          python3 project/scripts/test-readme-checks.py
-          python3 releases/scripts/test-release-templates.py
-          python3 changelog/scripts/test-changelog-templates.py
+          python project/scripts/check-readme.py all
+          python releases/scripts/check-release-docs.py release releases/examples/initial.md
+          python releases/scripts/check-release-docs.py release releases/examples/patch.md
+          python releases/scripts/check-release-docs.py release releases/examples/prerelease.md --prerelease
+          python releases/scripts/check-release-docs.py release releases/examples/stable-after-rc.md
+          python changelog/scripts/check-release-docs.py changelog changelog/examples/CHANGELOG.md changelog/examples/CHANGELOG-zh-CN.md
+          python changelog/scripts/check-release-docs.py changelog changelog/examples/CHANGELOG-rc-history.md changelog/examples/CHANGELOG-rc-history-zh-CN.md
+          python project/scripts/test-readme-checks.py
+          python releases/scripts/test-release-templates.py
+          python changelog/scripts/test-changelog-templates.py
+      - name: Verify checkers and tests under Windows legacy encoding (non-UTF-8)
+        if: runner.os == 'Windows'
+        env:
+          PYTHONUTF8: "0"
+        run: |
+          python project/scripts/check-readme.py all
+          python releases/scripts/check-release-docs.py release releases/examples/initial.md
+          python releases/scripts/check-release-docs.py release releases/examples/patch.md
+          python releases/scripts/check-release-docs.py release releases/examples/prerelease.md --prerelease
+          python releases/scripts/check-release-docs.py release releases/examples/stable-after-rc.md
+          python changelog/scripts/check-release-docs.py changelog changelog/examples/CHANGELOG.md changelog/examples/CHANGELOG-zh-CN.md
+          python changelog/scripts/check-release-docs.py changelog changelog/examples/CHANGELOG-rc-history.md changelog/examples/CHANGELOG-rc-history-zh-CN.md
+          python project/scripts/test-readme-checks.py
+          python releases/scripts/test-release-templates.py
+          python changelog/scripts/test-changelog-templates.py

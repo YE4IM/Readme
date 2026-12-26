@@ -1,5 +1,6 @@
 """Regression tests for the README checker."""
 
+import os
 import runpy
 import subprocess
 import sys
@@ -17,36 +18,48 @@ SWITCH_NAMES = ("project.md", "project-zh-CN.md")
 
 
 class ReadmeCheckTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls._fixture = TemporaryDirectory()
+        kit = Path(cls._fixture.name) / "project"
+        kit.mkdir()
+        (kit.parent / "LICENSE").write_bytes((ROOT.parent / "LICENSE").read_bytes())
+        cls._docs_dir = kit / "docs"
+        cls._docs_dir.mkdir()
+        (kit / "templates").mkdir()
+        for source in (ROOT / "templates").glob("*.md"):
+            (kit / "templates" / source.name).write_bytes(source.read_bytes())
+        guide = ROOT / "project-agent-instructions.md"
+        if guide.exists():
+            (kit / guide.name).write_bytes(guide.read_bytes())
+        examples = ROOT / "examples"
+        if examples.exists():
+            for src in examples.rglob("*"):
+                if src.is_file():
+                    dest = kit / "examples" / src.relative_to(examples)
+                    dest.parent.mkdir(parents=True, exist_ok=True)
+                    dest.write_bytes(src.read_bytes())
+        (cls._docs_dir / "assets").mkdir()
+        for asset in (ROOT / "assets").glob("*.svg"):
+            (cls._docs_dir / "assets" / asset.name).write_bytes(asset.read_bytes())
+
+    @classmethod
+    def tearDownClass(cls):
+        cls._fixture.cleanup()
+
+    def assertHasError(self, errors, substring):
+        self.assertTrue(
+            any(substring in error for error in errors),
+            f"expected error containing {substring!r}, got {errors!r}",
+        )
+
     def check_pair(self, english, chinese, *, draft=False, fork=False):
-        with TemporaryDirectory() as directory:
-            kit = Path(directory) / "project"
-            kit.mkdir()
-            (kit.parent / "LICENSE").write_bytes((ROOT.parent / "LICENSE").read_bytes())
-            root = kit / "docs"
-            root.mkdir()
-            for subdir in ("templates",):
-                (kit / subdir).mkdir()
-                for source in (ROOT / subdir).glob("*.md"):
-                    (kit / subdir / source.name).write_bytes(source.read_bytes())
-            guide = ROOT / "project-agent-instructions.md"
-            if guide.exists():
-                (kit / guide.name).write_bytes(guide.read_bytes())
-            examples = ROOT / "examples"
-            if examples.exists():
-                for src in examples.rglob("*"):
-                    if src.is_file():
-                        dest = kit / "examples" / src.relative_to(examples)
-                        dest.parent.mkdir(parents=True, exist_ok=True)
-                        dest.write_bytes(src.read_bytes())
-            for name, text in zip(SWITCH_NAMES, (english, chinese)):
-                (root / name).write_text(text, encoding="utf-8")
-            (root / "assets").mkdir()
-            for asset in (ROOT / "assets").glob("*.svg"):
-                (root / "assets" / asset.name).write_bytes(asset.read_bytes())
-            return CHECK["check_pair"](
-                root / SWITCH_NAMES[0], root / SWITCH_NAMES[1], "local",
-                switch_filenames=SWITCH_NAMES, draft=draft, fork=fork,
-            )
+        for name, text in zip(SWITCH_NAMES, (english, chinese)):
+            (self._docs_dir / name).write_text(text, encoding="utf-8")
+        return CHECK["check_pair"](
+            self._docs_dir / SWITCH_NAMES[0], self._docs_dir / SWITCH_NAMES[1], "local",
+            switch_filenames=SWITCH_NAMES, draft=draft, fork=fork,
+        )
 
     def test_signature_ignores_other_pictures(self):
         example = ROOT / "docs" / "project.md"
@@ -56,7 +69,10 @@ class ReadmeCheckTests(unittest.TestCase):
     def test_signature_picture_must_be_inside_first_link(self):
         example = ROOT / "docs" / "project.md"
         unlinked = ENGLISH.replace("><picture>", "></a><picture>", 1).replace("</picture></a>", "</picture>", 1)
-        self.assertTrue(CHECK["signature_errors"]("English", unlinked, "local", example))
+        self.assertHasError(
+            CHECK["signature_errors"]("English", unlinked, "local", example),
+            "must begin with the signature picture linked to https://opc.fish",
+        )
 
     def test_signature_requires_a_centered_paragraph(self):
         en = ENGLISH.replace("../assets/", "./assets/")
@@ -106,16 +122,23 @@ class ReadmeCheckTests(unittest.TestCase):
     def test_template_fields_cannot_swap_sections_or_change_heading_levels(self):
         english = (ROOT / "templates" / "readme-template.md").read_text(encoding="utf-8")
         chinese = (ROOT / "templates" / "readme-zh-CN-template.md").read_text(encoding="utf-8")
-        self.assertFalse(CHECK["template_alignment_errors"](english, chinese))
+        self.assertEqual(CHECK["template_alignment_errors"](english, chinese), [])
         swapped = chinese.replace("{{INSTALL_COMMAND}}", "@@TEMP@@").replace(
             "{{USAGE_SNIPPET}}", "{{INSTALL_COMMAND}}"
         ).replace("@@TEMP@@", "{{USAGE_SNIPPET}}")
-        self.assertTrue(CHECK["template_alignment_errors"](english, swapped))
-        self.assertTrue(CHECK["template_alignment_errors"](
-            english, chinese.replace("## 快速开始", "### 快速开始", 1),
-        ))
+        self.assertHasError(
+            CHECK["template_alignment_errors"](english, swapped),
+            "template section levels, block order or fields differ",
+        )
+        self.assertHasError(
+            CHECK["template_alignment_errors"](english, chinese.replace("## 快速开始", "### 快速开始", 1)),
+            "template section levels, block order or fields differ",
+        )
         lower = chinese.replace("{{INSTALL_SNIPPET_LANGUAGE}}", "bash", 1)
-        self.assertTrue(CHECK["template_alignment_errors"](english, lower))
+        self.assertHasError(
+            CHECK["template_alignment_errors"](english, lower),
+            "template section levels, block order or fields differ",
+        )
 
     def test_code_fences_catch_template_fields_but_allow_foreign_syntax(self):
         en = ENGLISH.replace("../assets/", "./assets/") + "\n~~~~jinja\n{{ item }}\n~~~~\n"
@@ -170,7 +193,10 @@ $ example --output json
         english = "## Quick Start\n~~~text\n## Output\n~~~\n~~~sh\nexample run\n~~~"
         chinese = "## 快速开始\n~~~sh\nexample run\n~~~\n## 用法\n~~~sh\nexample info\n~~~"
         self.assertEqual(CHECK["command_errors"](english, chinese), [])
-        self.assertTrue(CHECK["command_errors"](english, chinese.replace("example run\n", "")))
+        self.assertHasError(
+            CHECK["command_errors"](english, chinese.replace("example run\n", "")),
+            "quick start commands differ",
+        )
 
     def test_language_switch_must_be_visible_immediately_after_title(self):
         en = ENGLISH.replace("../assets/", "./assets/")
@@ -204,13 +230,24 @@ $ example --output json
     def test_fence_languages_and_command_block_boundaries_must_match(self):
         english = "## Installation\n~~~bash\necho ok\n~~~"
         chinese = "## 安装\n~~~pwsh\necho ok\n~~~"
-        self.assertTrue(CHECK["command_errors"](english, chinese))
-        self.assertTrue(CHECK["command_errors"](
-            english.replace("bash", "python"), chinese.replace("pwsh", "ruby"),
-        ))
+        self.assertHasError(
+            CHECK["command_errors"](english, chinese),
+            "installation commands differ between English and Chinese (block #1 language: bash vs pwsh)",
+        )
+        self.assertHasError(
+            CHECK["command_errors"](english.replace("bash", "python"), chinese.replace("pwsh", "ruby")),
+            "installation commands differ between English and Chinese (block #1 language: python vs ruby)",
+        )
         one_block = english.replace("echo ok", "echo ok\necho again")
         two_blocks = english + "\n~~~bash\necho again\n~~~"
-        self.assertTrue(CHECK["command_errors"](one_block, two_blocks))
+        self.assertHasError(
+            CHECK["command_errors"](one_block, two_blocks),
+            "installation commands differ between English and Chinese (block #1 commands differ)",
+        )
+        self.assertHasError(
+            CHECK["command_errors"](english, two_blocks),
+            "installation commands differ between English and Chinese (English 1 block(s) vs Chinese 2 block(s))",
+        )
 
     def test_inline_syntax_and_example_secret_values_are_allowed(self):
         en = ENGLISH.replace("../assets/", "./assets/")
@@ -219,14 +256,11 @@ $ example --output json
         example = '\n~~~bash\nTOKEN="YOUR_API_TOKEN"\n~~~\n'
         en += f"\nUse {inline}.\n" + example
         self.assertEqual(self.check_pair(en, zh), [])
-        self.assertTrue(any("{{QUICK_START_COMMANDS}}" in error for error in
-                            self.check_pair(en.replace("{{ item }}", "{{QUICK_START_COMMANDS}}"), zh)))
-        self.assertTrue(any("editorial TODO" in error for error in
-                            self.check_pair(en.replace("{{ item }}", "{{TODO: verify}}"), zh)))
-        self.assertTrue(any("possible secret assignment" in error for error in
-                            self.check_pair(en.replace("YOUR_API_TOKEN", "live_private_token_123"), zh)))
+        self.assertHasError(self.check_pair(en.replace("{{ item }}", "{{QUICK_START_COMMANDS}}"), zh), "{{QUICK_START_COMMANDS}}")
+        self.assertHasError(self.check_pair(en.replace("{{ item }}", "{{TODO: verify}}"), zh), "editorial TODO")
+        self.assertHasError(self.check_pair(en.replace("YOUR_API_TOKEN", "live_private_token_123"), zh), "possible secret assignment")
         fake_token = "ghp_" + "X" * 36
-        self.assertTrue(CHECK["secret_errors"]("English", fake_token))
+        self.assertHasError(CHECK["secret_errors"]("English", fake_token), "matches a live-secret pattern")
 
 
     def test_templates_use_the_actual_shell_for_command_examples(self):
@@ -239,7 +273,10 @@ $ example --output json
         snippet = "\n\n```powershell\nGet-Item .\n```"
         english, chinese = "## Quick Start" + snippet, "## 快速开始" + snippet
         self.assertEqual(CHECK["command_errors"](english, chinese), [])
-        self.assertTrue(CHECK["command_errors"](english, chinese.replace("powershell", "bash")))
+        self.assertHasError(
+            CHECK["command_errors"](english, chinese.replace("powershell", "bash")),
+            "quick start commands differ between English and Chinese (block #1 language: powershell vs bash)",
+        )
 
 
     def test_template_logo_with_real_local_image(self):
@@ -253,7 +290,11 @@ $ example --output json
             header = example.replace("../assets/", "./assets/").split("\n\n", 3)
             rendered.append("\n\n".join([*header[:3], image, header[3]]))
         self.assertEqual(self.check_pair(*rendered), [])
-        self.assertTrue(self.check_pair(rendered[0].replace('src="./assets/opc-fish-project-signature.svg" alt="Example', 'src="missing.svg" alt="Example'), rendered[1]))
+        missing_en = rendered[0].replace('src="./assets/opc-fish-project-signature.svg" alt="Example', 'src="missing.svg" alt="Example')
+        missing_zh = rendered[1].replace('src="./assets/opc-fish-project-signature.svg" alt="Example', 'src="missing.svg" alt="Example')
+        missing_errs = self.check_pair(missing_en, missing_zh)
+        self.assertHasError(missing_errs, "links to missing path: missing.svg")
+        self.assertFalse(any("content images differ" in e for e in missing_errs), missing_errs)
 
     def test_core_sections_cannot_be_folded_into_details(self):
         en = ENGLISH.replace("../assets/", "./assets/")
@@ -286,8 +327,10 @@ $ example --output json
                 with self.subTest(heading=heading, outside=outside):
                     self.assertEqual(self.check_pair(en + f"## {heading}\n\n{outside}\n\n{steps}",
                                                      zh + f"## {translation}\n\n{outside}\n\n{steps}"), [])
-        self.assertTrue(self.check_pair(en + "Quick Start\n-----------\n\n" + steps,
-                                        zh + "快速开始\n--------\n\n" + steps))
+        setext_folded = self.check_pair(en + "Quick Start\n-----------\n\n" + steps,
+                                        zh + "快速开始\n--------\n\n" + steps)
+        self.assertHasError(setext_folded, "English folds the steps under Quick Start into <details>")
+        self.assertHasError(setext_folded, "Chinese folds the steps under 快速开始 into <details>")
 
     def test_template_instruction_comments_cannot_remain(self):
         en = ENGLISH.replace("../assets/", "./assets/")
@@ -332,21 +375,32 @@ $ example --output json
                     license + "\n\n[![Demo](demo.png)](demo.html)"):
             self.assertEqual(problems(row), [])
         invalid = [
-            "", four + " " + source, license + " " + license, language + " " + version,
-            license + " " + source, license + "  " + version, license + "\n" + version,
-            license + "\n\n" + version, platform.replace("Browser Extension", "Chrome"),
-            license.replace("License:", "CI:"), source.replace("Repository", "Repo"),
-            source.replace("https://example.org/repo", "./"),
-            "<!-- " + license + " -->", chr(96) + license + chr(96),
-            "## Overview\n\n" + license,
-            license.replace(CHECK["badge_url"]("License", "MIT"), "./badges/license.svg"),
-            license.replace("img.shields.io", "example.org"), license.replace("-MIT-", "-ISC-"),
-            license.replace("2563EB", "000000"), license.replace("1F2A37", "ffffff"),
-            license.replace("style=flat", "style=plastic"), license.replace("?style", "?logo=git&style"),
+            ("", "needs 1–4 badges after its description (found 0)"),
+            (four + " " + source, "needs 1–4 badges after its description (found 5)"),
+            (license + " " + license, "badge categories must be unique and in standard order"),
+            (language + " " + version, "badge categories must be unique and in standard order"),
+            (license + " " + source, "Source must be the only badge"),
+            (license + "  " + version, "badges must share one line separated by single spaces"),
+            (license + "\n" + version, "badges must share one line separated by single spaces"),
+            (license + "\n\n" + version, "badge outside the required row"),
+            (platform.replace("Browser Extension", "Chrome"), "unsupported Platform value: Chrome"),
+            (license.replace("License:", "CI:"), "invalid badge label: CI: MIT"),
+            (source.replace("Repository", "Repo"), "Source must display Repository"),
+            (source.replace("https://example.org/repo", "./"), "Source must link to the repository homepage"),
+            ("<!-- " + license + " -->", "badges must share one line separated by single spaces"),
+            (chr(96) + license + chr(96), "needs 1–4 badges after its description (found 0)"),
+            ("## Overview\n\n" + license, "needs 1–4 badges after its description (found 0)"),
+            (license.replace(CHECK["badge_url"]("License", "MIT"), "./badges/license.svg"), "expected static Shields.io URL"),
+            (license.replace("img.shields.io", "example.org"), "expected static Shields.io URL"),
+            (license.replace("-MIT-", "-ISC-"), "expected static Shields.io URL"),
+            (license.replace("2563EB", "000000"), "expected static Shields.io URL"),
+            (license.replace("1F2A37", "ffffff"), "expected static Shields.io URL"),
+            (license.replace("style=flat", "style=plastic"), "expected static Shields.io URL"),
+            (license.replace("?style", "?logo=git&style"), "expected static Shields.io URL"),
         ]
-        for row in invalid:
+        for row, expected_err in invalid:
             with self.subTest(row=row):
-                self.assertTrue(problems(row))
+                self.assertHasError(problems(row), expected_err)
 
     def test_static_badge_urls(self):
         for kind, value, expected in (
@@ -397,7 +451,10 @@ $ example --output json
         # Setext heading immediately after switch cannot pose as the description before badges.
         header = "# Example\n\n[**English**](./README.md) | [中文](./README-zh-CN.md)\n\nOverview\n--------\n\n"
         badge = f"[![License: MIT]({CHECK['badge_url']('License', 'MIT')})](./LICENSE)"
-        self.assertTrue(CHECK["check_badges"]("English", header + badge)[1])
+        self.assertHasError(
+            CHECK["check_badges"]("English", header + badge)[1],
+            "needs 1–4 badges after its description (found 0)",
+        )
 
     def test_subdirectory_local_signature_paths(self):
         badge = f"[![License: MIT]({CHECK['badge_url']('License', 'MIT')})](../../LICENSE)"
@@ -502,7 +559,10 @@ $ example --output json
         en = "## Quick Start\n\n```bat\nREM Install deps\n:: Check version\ntool --version\n```"
         zh = "## 快速开始\n\n```bat\nREM 安装依赖\n:: 检查版本\ntool --version\n```"
         self.assertEqual(CHECK["command_errors"](en, zh), [])
-        self.assertTrue(CHECK["command_errors"](en, zh.replace("tool --version", "tool --help")))
+        self.assertHasError(
+            CHECK["command_errors"](en, zh.replace("tool --version", "tool --help")),
+            "quick start commands differ",
+        )
 
     def test_bilingual_structure_alerts_images_empty_headings_and_extra_commands(self):
         en = ENGLISH.replace("../assets/", "./assets/")
@@ -546,15 +606,15 @@ $ example --output json
                     any("English still contains uncommented template instructions (line " in e for e in self.check_pair(en + f"\n{directive}\n", zh))
                 )
         self.assertEqual(self.check_pair(en + "\nOptional: extra step.\n", zh), [])
-        for secret in (
-            "DATABASE_URL=postgres://admin:SuperSecretPass99@db.example.com/app",
-            "-----BEGIN CERTIFICATE-----",
-            "gho_" + "A" * 30,
-            "sk-live-" + "B" * 24,
-            "AIza" + "C" * 35,
+        for secret, expected_err in (
+            ("DATABASE_URL=postgres://admin:SuperSecretPass99@db.example.com/app", "connection string with embedded credentials"),
+            ("-----BEGIN CERTIFICATE-----", "live-secret pattern"),
+            ("gho_" + "A" * 30, "live-secret pattern"),
+            ("sk-live-" + "B" * 24, "live-secret pattern"),
+            ("AIza" + "C" * 35, "live-secret pattern"),
         ):
             with self.subTest(secret=secret[:20]):
-                self.assertTrue(CHECK["secret_errors"]("English", secret), secret)
+                self.assertHasError(CHECK["secret_errors"]("English", secret), expected_err)
         self.assertEqual(
             CHECK["secret_errors"]("English", "DATABASE_URL=postgres://user:YOUR_PASSWORD@localhost/app"),
             [],
@@ -567,29 +627,34 @@ $ example --output json
         zh_row = next(line for line in zh.splitlines() if line.startswith("[![License:"))
         en_draft_slot = en.replace(en_row, "{{TODO: verify badges}}", 1)
         zh_draft_slot = zh.replace(zh_row, "{{TODO: 核实徽章}}", 1)
-        self.assertTrue(self.check_pair(en_draft_slot, zh_draft_slot, draft=False))
+        draft_slot_errs = self.check_pair(en_draft_slot, zh_draft_slot, draft=False)
+        self.assertHasError(draft_slot_errs, "editorial TODO")
+        self.assertHasError(draft_slot_errs, "needs 1–4 badges")
         self.assertEqual(self.check_pair(en_draft_slot, zh_draft_slot, draft=True), [])
 
         badge_todo_en = f"[![License: MIT]({CHECK['badge_url']('License', 'MIT')})]" + "({{TODO: verify license}})"
         badge_todo_zh = f"[![License: MIT]({CHECK['badge_url']('License', 'MIT')})]" + "({{TODO: 核实许可证}})"
-        self.assertTrue(self.check_pair(en.replace(en_row, badge_todo_en, 1), zh.replace(zh_row, badge_todo_zh, 1), draft=False))
+        badge_todo_errs = self.check_pair(en.replace(en_row, badge_todo_en, 1), zh.replace(zh_row, badge_todo_zh, 1), draft=False)
+        self.assertHasError(badge_todo_errs, "editorial TODO")
         self.assertEqual(self.check_pair(en.replace(en_row, badge_todo_en, 1), zh.replace(zh_row, badge_todo_zh, 1), draft=True), [])
 
         # List item before --- is not a Setext heading.
         with_hr = en + "\n- First item\n---\n"
         self.assertNotIn("first-item", CHECK["heading_anchors"](with_hr))
         # Command heading aliases work for both command parity and folding checks.
-        self.assertTrue(
+        self.assertHasError(
             CHECK["command_errors"](
                 "## Install\n```sh\npip install x\n```\n## Getting Started\n```sh\nx run\n```",
                 "## 安装方式\n```sh\npip install x\n```\n## 快速上手\n```sh\nx fail\n```",
-            )
+            ),
+            "quick start commands differ",
         )
-        self.assertTrue(
+        self.assertHasError(
             CHECK["folded_section_errors"](
                 "English",
                 "## Getting Started\n\n<details>\n<summary>Steps</summary>\n\n```sh\nx run\n```\n\n</details>",
-            )
+            ),
+            "folds the steps under Getting Started into <details>",
         )
 
     def test_fork_requires_acknowledgments_with_shared_external_upstream_link(self):
@@ -740,22 +805,22 @@ $ example --output json
 
     def test_expanded_secret_detection_and_safe_placeholders(self):
         real_secrets = (
-            "OPENAI_API_KEY=actualSecretValue12345",
-            "GEMINI_API_KEY=actualSecretValue12345",
-            "DB_PASSWORD=superSecretDbPass99",
-            "DATABASE_PASSWORD=superSecretDbPass99",
-            "STRIPE_SECRET_KEY=sk_live_abcdefghijklmnop",
-            "AWS_SECRET_ACCESS_KEY=wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
-            "export MY_TOKEN=superSecretTokenValue123",
-            "redis://:RealSecret123@redis.example.com:6379",
-            "ASIA1234567890ABCDEF",
-            "glpat-abcdefghijklmnopqrst",
-            "npm_1234567890123456789012345678901234",
-            "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U",
+            ("OPENAI_API_KEY=actualSecretValue12345", "possible secret assignment"),
+            ("GEMINI_API_KEY=actualSecretValue12345", "possible secret assignment"),
+            ("DB_PASSWORD=superSecretDbPass99", "possible secret assignment"),
+            ("DATABASE_PASSWORD=superSecretDbPass99", "possible secret assignment"),
+            ("STRIPE_SECRET_KEY=sk_live_abcdefghijklmnop", "live-secret pattern"),
+            ("AWS_SECRET_ACCESS_KEY=wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY", "possible secret assignment"),
+            ("export MY_TOKEN=superSecretTokenValue123", "possible secret assignment"),
+            ("redis://:RealSecret123@redis.example.com:6379", "connection string with embedded credentials"),
+            ("ASIA1234567890ABCDEF", "live-secret pattern"),
+            ("glpat-abcdefghijklmnopqrst", "live-secret pattern"),
+            ("npm_1234567890123456789012345678901234", "live-secret pattern"),
+            ("eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U", "live-secret pattern"),
         )
-        for sample in real_secrets:
+        for sample, expected_err in real_secrets:
             with self.subTest(sample=sample[:24]):
-                self.assertTrue(CHECK["secret_errors"]("English", sample), sample)
+                self.assertHasError(CHECK["secret_errors"]("English", sample), expected_err)
         safe_values = (
             "API_KEY=YOUR_OPENAI_API_KEY",
             "api_key=your_api_key",
@@ -793,23 +858,35 @@ $ example --output json
                 self.assertEqual(CHECK["check_badges"]("English", header + row)[1], [])
         # Angle-bracketed javascript: scheme cannot bypass validation.
         bypass = f"[![License: MIT]({img})](<javascript:void+0>)"
-        self.assertTrue(CHECK["check_badges"]("English", header + bypass)[1])
+        self.assertHasError(CHECK["check_badges"]("English", header + bypass)[1], "invalid badge destination")
         # Bare unlinked Shields.io badge outside badge-color-examples fails.
         bare = f"\n\n![Build](https://img.shields.io/badge/Build-passing-green)\n"
-        self.assertTrue(any("unlinked Shields.io badge" in e for e in CHECK["check_badges"]("English", header + f"[![License: MIT]({img})](./LICENSE)" + bare)[1]))
+        self.assertHasError(
+            CHECK["check_badges"]("English", header + f"[![License: MIT]({img})](./LICENSE)" + bare)[1],
+            "unlinked Shields.io badge",
+        )
         # Showcased bare Shields.io badges immediately below the standard label pass.
         showcase = f"\n\n**Badge color examples**\n\n![License: MIT]({img})\n"
         self.assertEqual(CHECK["check_badges"]("English", header + f"[![License: MIT]({img})](./LICENSE)" + showcase)[1], [])
 
     def test_command_checker_unlabeled_promptless_console_and_nested_sections(self):
         # Unlabeled fenced blocks are checked.
-        self.assertTrue(CHECK["command_errors"]("## Installation\n```\nnpm install a\n```", "## 安装\n```\nnpm install b\n```"))
+        self.assertHasError(
+            CHECK["command_errors"]("## Installation\n```\nnpm install a\n```", "## 安装\n```\nnpm install b\n```"),
+            "installation commands differ",
+        )
         # Promptless console blocks are checked instead of dropping all lines.
-        self.assertTrue(CHECK["command_errors"]("## Quick Start\n```console\nnpm run build\n```", "## 快速开始\n```console\nnpm run dev\n```"))
+        self.assertHasError(
+            CHECK["command_errors"]("## Quick Start\n```console\nnpm run build\n```", "## 快速开始\n```console\nnpm run dev\n```"),
+            "quick start commands differ",
+        )
         # Nested ### Tests inside ## Usage does not silence a following ### Advanced block.
         en = "## Usage\n\n### Tests\n\n```bash\npytest\n```\n\n### Advanced\n\n```bash\ntool adv-en\n```\n"
         zh = "## 用法\n\n### 测试\n\n```bash\npytest\n```\n\n### 高级\n\n```bash\ntool adv-zh\n```\n"
-        self.assertTrue(any("usage commands differ" in e for e in CHECK["command_errors"](en, zh, CHECK["PAIR_EXTRA_COMMAND_HEADINGS"])))
+        self.assertHasError(
+            CHECK["command_errors"](en, zh, CHECK["PAIR_EXTRA_COMMAND_HEADINGS"]),
+            "usage commands differ",
+        )
 
     def test_expanded_aliases_images_links_anchors_mermaid_fork_and_folding(self):
         en = ENGLISH.replace("../assets/", "./assets/")
@@ -822,12 +899,13 @@ $ example --output json
             ),
             [],
         )
-        self.assertTrue(
+        self.assertHasError(
             CHECK["command_errors"](
                 "## Build and Development\n```bash\nmake dev\n```",
                 "## 构建与开发\n```bash\nmake prod\n```",
                 CHECK["PAIR_EXTRA_COMMAND_HEADINGS"],
-            )
+            ),
+            "development commands differ",
         )
         # Reference-style content images and relative path normalization.
         ref_en = en + "\n![Demo][demo]\n\n[demo]: ./assets/opc-fish-project-signature.svg\n"
@@ -873,7 +951,7 @@ $ example --output json
         )
         for sample in live_sk:
             with self.subTest(live_sk=sample):
-                self.assertTrue(CHECK["secret_errors"]("English", sample), sample)
+                self.assertHasError(CHECK["secret_errors"]("English", sample), "matches a live-secret pattern")
         # Non-secret sk_* / sk-* identifiers and lowercase-only legacy strings pass.
         benign_sk = (
             "sk_translations_bundle",
@@ -890,8 +968,8 @@ $ example --output json
             with self.subTest(benign_sk=sample):
                 self.assertEqual(CHECK["secret_errors"]("English", sample), [], sample)
         # Non-sk placeholder-like tokens (ghp_XXXX...) and sk-live-BBBB... still fail.
-        self.assertTrue(CHECK["secret_errors"]("English", "ghp_" + "X" * 36))
-        self.assertTrue(CHECK["secret_errors"]("English", "sk-live-" + "B" * 24))
+        self.assertHasError(CHECK["secret_errors"]("English", "ghp_" + "X" * 36), "matches a live-secret pattern")
+        self.assertHasError(CHECK["secret_errors"]("English", "sk-live-" + "B" * 24), "matches a live-secret pattern")
         # A placeholder sk- followed by a real sk- on a later line still catches the real one.
         mixed = "sk-test-placeholder-value\nsk-live-" + "B" * 24
         errs = CHECK["secret_errors"]("English", mixed)
@@ -1035,22 +1113,21 @@ $ example --output json
         header = "# Example\n\n[**English**](./README.md) | [中文](./README-zh-CN.md)\n\nDescription.\n\n"
         img = CHECK["badge_url"]("License", "MIT")
         valid_row = f"[![License: MIT]({img})](./LICENSE)"
-        self.assertTrue(CHECK["check_badges"]("English", header + f"[![License: MIT]({img})](//example.com/LICENSE)")[1])
-        self.assertTrue(
-            any(
-                "badge outside the required row" in e
-                for e in CHECK["check_badges"](
-                    "English", header + valid_row + "\n\n[![CI](https://IMG.SHIELDS.IO/badge/CI-ok-green)](https://example.com)\n"
-                )[1]
-            )
+        self.assertHasError(
+            CHECK["check_badges"]("English", header + f"[![License: MIT]({img})](//example.com/LICENSE)")[1],
+            "invalid badge destination",
         )
-        self.assertTrue(
-            any(
-                "HTML Shields.io badge outside the required row" in e
-                for e in CHECK["check_badges"](
-                    "English", header + valid_row + '\n\n<img src="https://IMG.SHIELDS.IO/badge/CI-ok-green" alt="CI">\n'
-                )[1]
-            )
+        self.assertHasError(
+            CHECK["check_badges"](
+                "English", header + valid_row + "\n\n[![CI](https://IMG.SHIELDS.IO/badge/CI-ok-green)](https://example.com)\n"
+            )[1],
+            "badge outside the required row",
+        )
+        self.assertHasError(
+            CHECK["check_badges"](
+                "English", header + valid_row + '\n\n<img src="https://IMG.SHIELDS.IO/badge/CI-ok-green" alt="CI">\n'
+            )[1],
+            "HTML Shields.io badge outside the required row",
         )
 
         # Signature <p align="center"> rejects trailing elements / empty-alt <img> inside <p>.
@@ -1058,8 +1135,8 @@ $ example --output json
         zh = CHINESE.replace("../assets/", "./assets/")
         trailing_sig = en.replace("</picture></a>\n</p>", '</picture></a><img src="./assets/opc-fish-project-signature.svg" alt="">\n</p>', 1)
         sig_errs = self.check_pair(trailing_sig, zh)
-        self.assertTrue(any("must begin with the signature picture" in e for e in sig_errs), sig_errs)
-        self.assertTrue(any("descriptive alt text" in e for e in sig_errs), sig_errs)
+        self.assertHasError(sig_errs, "must begin with the signature picture")
+        self.assertHasError(sig_errs, "descriptive alt text")
 
         # Remote signature validation (pass + failure branches for dark/light/title/width/alt).
         remote_sig = (
@@ -1069,19 +1146,18 @@ $ example --output json
             f'<img src="{CHECK["REMOTE_LIGHT"]}" alt="OPC.FISH Project" width="720">'
             '</picture></a>\n</p>\n'
         )
-        dummy_path = Path("/tmp/README.md")
-        self.assertEqual(CHECK["signature_errors"]("English", remote_sig, "remote", dummy_path), [])
-        for bad_sig, expected_msg in (
-            (remote_sig.replace(CHECK["REMOTE_DARK"], "https://example.com/dark.svg"), "missing the dark signature source"),
-            (remote_sig.replace(CHECK["REMOTE_LIGHT"], "https://example.com/light.svg"), "missing the light signature src"),
-            (remote_sig.replace('title="OPC.FISH Project."', 'title="Wrong"'), "needs the OPC.FISH Project. link title"),
-            (remote_sig.replace('width="720"', 'width="640"'), "signature width must be 720"),
-            (remote_sig.replace('alt="OPC.FISH Project"', 'alt=""'), "signature needs a descriptive alt"),
-        ):
-            with self.subTest(expected_msg=expected_msg):
-                self.assertTrue(
-                    any(expected_msg in e for e in CHECK["signature_errors"]("English", bad_sig, "remote", dummy_path))
-                )
+        with TemporaryDirectory() as tmp_dir:
+            dummy_path = Path(tmp_dir) / "README.md"
+            self.assertEqual(CHECK["signature_errors"]("English", remote_sig, "remote", dummy_path), [])
+            for bad_sig, expected_msg in (
+                (remote_sig.replace(CHECK["REMOTE_DARK"], "https://example.com/dark.svg"), "missing the dark signature source"),
+                (remote_sig.replace(CHECK["REMOTE_LIGHT"], "https://example.com/light.svg"), "missing the light signature src"),
+                (remote_sig.replace('title="OPC.FISH Project."', 'title="Wrong"'), "needs the OPC.FISH Project. link title"),
+                (remote_sig.replace('width="720"', 'width="640"'), "signature width must be 720"),
+                (remote_sig.replace('alt="OPC.FISH Project"', 'alt=""'), "signature needs a descriptive alt"),
+            ):
+                with self.subTest(expected_msg=expected_msg):
+                    self.assertHasError(CHECK["signature_errors"]("English", bad_sig, "remote", dummy_path), expected_msg)
 
         # Unified command_errors catches nested ### Usage inside ## Quick Start without bleeding.
         nested_en = en + "\n## Usage\n\n### Quick Start\n\n```bash\ntool quick\n```\n\n### Extra\n\n```bash\ntool en-only\n```\n"
@@ -1162,20 +1238,23 @@ $ example --output json
         ps_zh_same = ps_en.replace("## Quick Start", "## 快速开始").replace("README.md", "说明.md")
         ps_zh_diff = ps_zh_same.replace("*.md", "*.txt")
         self.assertEqual(CHECK["command_errors"](ps_en, ps_zh_same), [])
-        self.assertTrue(CHECK["command_errors"](ps_en, ps_zh_diff))
+        self.assertHasError(CHECK["command_errors"](ps_en, ps_zh_diff), "quick start commands differ")
 
         # Fence info string with attributes (```text title="...") is recognized as output fence.
         folded_attr = (
             "## Quick Start\n\n```text title=\"example\"\noutput only\n```\n\n"
             "<details>\n<summary>Steps</summary>\n\n```bash\ntool run\n```\n\n</details>\n"
         )
-        self.assertTrue(CHECK["folded_section_errors"]("English", folded_attr))
+        self.assertHasError(
+            CHECK["folded_section_errors"]("English", folded_attr),
+            "folds the steps under Quick Start into <details>",
+        )
 
         # Reference link whitespace normalization.
         ref_en = en + "\nSee [Guide][my   doc].\n\n[my doc]: ./project.md\n"
         self.assertEqual(self.check_pair(ref_en, zh), [])
         ref_missing = en + "\nSee [Guide][my   missing].\n\n[my missing]: ./does-not-exist.md\n"
-        self.assertTrue(any("missing path: ./does-not-exist.md" in e for e in self.check_pair(ref_missing, zh)))
+        self.assertHasError(self.check_pair(ref_missing, zh), "missing path: ./does-not-exist.md")
 
         # CommonMark closing #: ## C# stays C#, ## C# ## stays C#.
         self.assertEqual(CHECK["SECTION_HEADING"].match("## C#")[2], "C#")
@@ -1188,7 +1267,10 @@ $ example --output json
             "<!-- comment -->\n## Overview\n\n"
             f"[![License: MIT]({img})](./LICENSE)\n"
         )
-        self.assertTrue(CHECK["check_badges"]("English", CHECK["document_views"](glued)[1])[1])
+        self.assertHasError(
+            CHECK["check_badges"]("English", CHECK["document_views"](glued)[1])[1],
+            "needs 1–4 badges after its description (found 0)",
+        )
 
         # Inline code spans in headings are protected from emphasis stripping.
         self.assertEqual(CHECK["heading_anchor_id"]("`__init__`"), "__init__")
@@ -1266,6 +1348,606 @@ $ example --output json
         )
         self.assertEqual(fork_res.returncode, 0, fork_res.stderr + fork_res.stdout)
         self.assertEqual(fork_res.stdout.strip(), "OK")
+
+        # `all` subcommand succeeds cleanly.
+        all_res = subprocess.run(
+            [sys.executable, script, "all"],
+            capture_output=True, text=True, encoding="utf-8", check=False,
+        )
+        self.assertEqual(all_res.returncode, 0, all_res.stderr + all_res.stdout)
+        self.assertEqual(all_res.stdout.strip(), "OK")
+
+        # CLI failure paths: missing file, non-UTF-8 file, and C-locale non-ASCII diagnostics & badge output.
+        utf8_env = dict(os.environ, PYTHONUTF8="1")
+        c_env = dict(os.environ, LC_ALL="C", LANG="C", PYTHONUTF8="0", PYTHONCOERCECLOCALE="0")
+        c_badge = subprocess.run(
+            [sys.executable, script, "badge", "Language", "中文", "--href", "./中文.md"],
+            capture_output=True, text=False, env=c_env, check=False,
+        )
+        self.assertEqual(c_badge.returncode, 0, c_badge.stderr + c_badge.stdout)
+        self.assertIn(b"Language-%E4%B8%AD%E6%96%87-0E8274", c_badge.stdout)
+        self.assertNotIn(b"UnicodeEncodeError", c_badge.stderr)
+
+        with TemporaryDirectory() as directory:
+            tmp = Path(directory)
+            missing_en = tmp / "missing.md"
+            good_zh = tmp / "README-zh-CN.md"
+            good_zh.write_text("# 演示\n", encoding="utf-8")
+            miss_res = subprocess.run(
+                [sys.executable, script, "pair", str(missing_en), str(good_zh), "--signature", "remote"],
+                capture_output=True, text=True, encoding="utf-8", env=utf8_env, check=False,
+            )
+            self.assertEqual(miss_res.returncode, 1)
+            self.assertIn("FAIL missing English file:", miss_res.stdout)
+
+            bad_utf8 = tmp / "bad.md"
+            bad_utf8.write_bytes(b"\xff\xfe\x00invalid")
+            utf8_res = subprocess.run(
+                [sys.executable, script, "pair", str(bad_utf8), str(good_zh), "--signature", "remote"],
+                capture_output=True, text=True, encoding="utf-8", env=utf8_env, check=False,
+            )
+            self.assertEqual(utf8_res.returncode, 1)
+            self.assertIn("FAIL unreadable or non-UTF-8 file", utf8_res.stdout)
+
+            # C-locale pair failure emitting non-ASCII en-dash (1–4) and Chinese text (致谢) must exit 1 without crashing.
+            fail_en = tmp / "README.md"
+            fail_en.write_text(
+                "# Demo\n\n[**English**](./README.md) | [中文](./README-zh-CN.md)\n\nDesc.\n",
+                encoding="utf-8",
+            )
+            fail_zh = tmp / "README-zh-CN.md"
+            fail_zh.write_text(
+                "# 演示\n\n[English](./README.md) | [**中文**](./README-zh-CN.md)\n\n描述。\n",
+                encoding="utf-8",
+            )
+            c_pair = subprocess.run(
+                [sys.executable, script, "pair", str(fail_en), str(fail_zh), "--signature", "remote", "--fork"],
+                capture_output=True, text=False, env=c_env, check=False,
+            )
+            self.assertEqual(c_pair.returncode, 1, c_pair.stderr + c_pair.stdout)
+            self.assertNotIn(b"UnicodeEncodeError", c_pair.stderr)
+            self.assertIn(b"FAIL ", c_pair.stdout)
+            self.assertIn(b"Acknowledgments/", c_pair.stdout)
+
+    def test_p0_path_url_safety_and_platform_badge_boundaries(self):
+        with TemporaryDirectory() as directory:
+            tmp = Path(directory)
+            en_p = tmp / "README.md"
+            zh_p = tmp / "README-zh-CN.md"
+            en_p.write_text("# Demo\n", encoding="utf-8")
+            zh_p.write_text("# 演示\n", encoding="utf-8")
+            files = {"English": en_p, "Chinese": zh_p}
+
+            # 1. language_switch_errors rejects %00, backslash, host-absolute, and malformed IPv6 without crashing.
+            for bad_target in ("./a%00/README.md", "./dir\\README.md", en_p.as_posix(), "http://[invalid"):
+                with self.subTest(switch_target=bad_target):
+                    doc = f"# Demo\n\n[**English**]({bad_target}) | [中文](./README-zh-CN.md)\n"
+                    self.assertHasError(
+                        CHECK["language_switch_errors"]("English", doc, files, ("README.md", "README-zh-CN.md")),
+                        "language switch must link relatively to both README files",
+                    )
+
+            # 2. valid_local_signature_path & resolved_local_signatures reject %00, backslashes, and Windows drive letters.
+            for bad_sig_path in (
+                "./a%00/assets/opc-fish-project-signature.svg",
+                "./assets\\opc-fish-project-signature.svg",
+                "/assets/opc-fish-project-signature.svg",
+                "C:/assets/opc-fish-project-signature.svg",
+                "C%3A/assets/opc-fish-project-signature.svg",
+                "http://[invalid",
+            ):
+                with self.subTest(sig_path=bad_sig_path):
+                    self.assertIsNone(
+                        CHECK["valid_local_signature_path"](en_p, bad_sig_path, "opc-fish-project-signature.svg")
+                    )
+                    bad_sig = (
+                        '<p align="center">\n'
+                        '<a href="https://opc.fish" title="OPC.FISH Project."><picture>'
+                        f'<source media="(prefers-color-scheme: dark)" srcset="{bad_sig_path}">'
+                        f'<img src="{bad_sig_path}" alt="OPC.FISH Project" width="720">'
+                        '</picture></a>\n</p>\n'
+                    )
+                    self.assertEqual(CHECK["resolved_local_signatures"](bad_sig, en_p), (None, None))
+
+            # 3. badge_pair_errors rejects invalid IPv6, invalid port, %00, and host-absolute paths for Platform.
+            plat_img = CHECK["badge_url"]("Platform", "CLI")
+            for en_t, zh_t in (
+                ("http://[invalid", "https://example.com/zh"),
+                ("https://example.com:99999/en", "https://example.com/zh"),
+                ("./a%00.md", "./README-zh-CN.md"),
+                ("./README.md", zh_p.as_posix()),
+                ("./dir\\en.md", "./README-zh-CN.md"),
+            ):
+                with self.subTest(en_t=en_t, zh_t=zh_t):
+                    errs = CHECK["badge_pair_errors"](
+                        f"[![Platform: CLI]({plat_img})]({en_t})",
+                        f"[![Platform: CLI]({plat_img})]({zh_t})",
+                        "", "", files,
+                    )
+                    self.assertHasError(errs, "badge Markdown differs")
+
+            # Valid Platform same-host URLs and local localized .md files still pass.
+            self.assertEqual(
+                CHECK["badge_pair_errors"](
+                    f"[![Platform: CLI]({plat_img})](https://example.com/en/cli)",
+                    f"[![Platform: CLI]({plat_img})](https://example.com/zh/cli)",
+                    "", "", files,
+                ),
+                [],
+            )
+            self.assertEqual(
+                CHECK["badge_pair_errors"](
+                    f"[![Platform: CLI]({plat_img})](./README.md)",
+                    f"[![Platform: CLI]({plat_img})](./README-zh-CN.md)",
+                    "", "", files,
+                ),
+                [],
+            )
+
+            # 4 & 6. link_errors catches %00, backslashes, Windows drive letters, invalid IPv6, invalid port, and empty-host URLs.
+            for drive_path in ("C:foo.md", "C:/foo.md", "C%3A/foo.md"):
+                with self.subTest(drive_path=drive_path):
+                    self.assertIsNone(CHECK["_safe_relative_path"](tmp, drive_path))
+            link_errs = CHECK["link_errors"](
+                en_p,
+                "[null](./a%00/b.md)\n[bs](./dir\\b.md)\n[drv1](C:/foo.md)\n[drv2](C:foo.md)\n[drv3](C%3A/foo.md)\n"
+                "[ipv6](http://[invalid)\n[port](https://example.com:99999/a)\n[nohost](https://:80/a)\n",
+            )
+            self.assertHasError(link_errs, "links to invalid path: ./a%00/b.md")
+            self.assertHasError(link_errs, "links to invalid path: ./dir\\b.md")
+            self.assertHasError(link_errs, "links to invalid path: C:/foo.md")
+            self.assertHasError(link_errs, "links to invalid path: C:foo.md")
+            self.assertHasError(link_errs, "links to invalid path: C%3A/foo.md")
+            self.assertHasError(link_errs, "links to invalid URL: http://[invalid")
+            self.assertHasError(link_errs, "links to invalid URL: https://example.com:99999/a")
+            self.assertHasError(link_errs, "links to invalid URL: https://:80/a")
+
+            # Symlink loop is caught safely without crashing (on platforms supporting symlinks).
+            loop_a = tmp / "loop-a.md"
+            loop_b = tmp / "loop-b.md"
+            try:
+                os.symlink(loop_b, loop_a)
+                os.symlink(loop_a, loop_b)
+            except OSError:
+                pass
+            else:
+                loop_errs = CHECK["link_errors"](en_p, "[loop](./loop-a.md)\n")
+                self.assertTrue(
+                    any("invalid path: ./loop-a.md" in e or "missing path: ./loop-a.md" in e for e in loop_errs),
+                    loop_errs,
+                )
+
+            # 5. normalize_external_url safely rejects invalid ports and missing hostnames.
+            for bad_url in (
+                "https://github.com:99999/org/repo",
+                "https://github.com:abc/org/repo",
+                "https://:80/org/repo",
+                "http://[invalid",
+            ):
+                with self.subTest(bad_url=bad_url):
+                    self.assertIsNone(CHECK["normalize_external_url"](bad_url))
+
+            # 8. _validate_badge_target rejects invalid ports, missing hostnames, %00, abs/drive paths, backslashes, backticks.
+            for bad_target in (
+                "https://example.com:99999/LICENSE",
+                "https://example.com:abc/LICENSE",
+                "https://:80/LICENSE",
+                "http://[invalid",
+                "./a%00.md",
+                "/abs/LICENSE",
+                "C:/LICENSE",
+                "C%3A/LICENSE",
+                "./dir\\LICENSE",
+                "https://example.com/a`b",
+            ):
+                with self.subTest(bad_target=bad_target):
+                    with self.assertRaises(ValueError):
+                        CHECK["_validate_badge_target"]("License", bad_target)
+
+    def test_p0_comment_inline_code_isolation_and_same_line_masking(self):
+        en = ENGLISH.replace("../assets/", "./assets/")
+        zh = CHINESE.replace("../assets/", "./assets/")
+
+        # P0-3: Unpaired backtick inside HTML comment + later inline code cannot bypass comment/placeholder checks.
+        bypass = en + "\n<!-- OPTIONAL: Enable this when using `foo {{TODO: secret}} -->\nRun `bar` now.\n"
+        errs = self.check_pair(bypass, zh)
+        self.assertHasError(errs, "still contains a template instruction comment")
+        self.assertHasError(errs, "still has an editorial TODO")
+
+        # Backtick-wrapped template field and TODO inside an HTML comment are still caught.
+        bt_comment = en + "\n<!-- `{{PROJECT_NAME}}` `{{TODO: check}}` -->\n"
+        bt_errs = self.check_pair(bt_comment, zh)
+        self.assertHasError(bt_errs, "{{PROJECT_NAME}}")
+        self.assertHasError(bt_errs, "editorial TODO")
+
+        # P0-4: Same-line and multiline closing-line HTML comments block fences, headings, Setext, alerts, and switch.
+        _, v_fence, u_fence, _, uf_fence = CHECK["_scan_document_views"]("<!-- c -->```bash\necho 1\n")
+        self.assertIn("⟦comment⟧", v_fence)
+        self.assertEqual(uf_fence, [])
+        self.assertEqual(list(CHECK["fenced_blocks"](u_fence)), [])
+
+        _, v_multi, u_multi, _, _ = CHECK["_scan_document_views"]("<!--\nmultiline\n-->## FakeHeading\n")
+        self.assertEqual(CHECK["document_headings"](u_multi), [])
+        self.assertNotIn("fakeheading", CHECK["heading_anchors"](v_multi))
+
+        _, v_setext, u_setext, _, _ = CHECK["_scan_document_views"]("<!-- c -->Title\n=====\n")
+        self.assertEqual(CHECK["document_headings"](u_setext), [])
+        self.assertNotIn("title", CHECK["heading_anchors"](v_setext))
+
+        _, v_alert, _, _, _ = CHECK["_scan_document_views"]("<!-- c -->> [!WARNING]\n> text\n")
+        self.assertEqual(CHECK["ALERT"].findall(v_alert), [])
+
+        line = "[**English**](./project.md) | [中文](./project-zh-CN.md)"
+        self.assertHasError(
+            self.check_pair(en.replace(line, "<!-- c -->" + line, 1), zh),
+            "visible English language switch",
+        )
+
+        # Inline comment after text replaces with single space (no token gluing).
+        _, v_inline, _, _, _ = CHECK["_scan_document_views"]("Thanks a<!-- c -->@alice.\n")
+        self.assertEqual(v_inline, "Thanks a @alice.\n")
+
+        # Leading same-line comment before signature <p> does not leak signature images into content_images.
+        same_line_sig = "<!-- note -->" + en
+        _, v_sig, _, _, _ = CHECK["_scan_document_views"](same_line_sig)
+        row, span, _ = CHECK["_check_badges_with_span"]("English", v_sig)
+        _, v_en, _, _, _ = CHECK["_scan_document_views"](en)
+        en_row, en_span, _ = CHECK["_check_badges_with_span"]("English", v_en)
+        sig_images = CHECK["content_images"](v_sig, row, badge_span=span)
+        self.assertEqual(sig_images, CHECK["content_images"](v_en, en_row, badge_span=en_span))
+        self.assertNotIn("assets/opc-fish-project-signature.svg", sig_images)
+        self.assertNotIn("assets/opc-fish-project-signature-dark.svg", sig_images)
+
+    def test_p0_draft_reference_todo_and_secret_false_positives(self):
+        en = ENGLISH.replace("../assets/", "./assets/")
+        zh = CHINESE.replace("../assets/", "./assets/")
+
+        # P0-6: --draft allows TODO_PATTERN in reference definitions without truncating at whitespace.
+        ref_todo = "\nSee [comparison][cmp].\n\n[cmp]: {{TODO: verify url}}\n"
+        self.assertEqual(self.check_pair(en + ref_todo, zh, draft=True), [])
+        non_draft = self.check_pair(en + ref_todo, zh, draft=False)
+        self.assertHasError(non_draft, "editorial TODO")
+
+        # P0-7: Chinese prose descriptions, port+query/fragment @, quoted URLs/relative paths, and env placeholders pass.
+        safe_samples = (
+            "- token: 用于身份验证的访问令牌，可在后台生成。",
+            "- password: 数据库登录密码（默认为空，首次启动前请修改）",
+            "http://localhost:8080?email=alice@example.com",
+            "http://localhost:3000#section@2",
+            '{"token": "https://example.com/oauth/token"}',
+            '{"token": "./config/token.json"}',
+            '{"token": "../secrets/token.json"}',
+            "API_KEY=$env:MY_API_TOKEN",
+            "set API_KEY=%MY_API_TOKEN%",
+            "postgres://user:$env:DB_PASS@localhost/app",
+            "API_KEY=${{secrets.API_KEY}}",
+            "API_KEY=sk-your_api_key_here",
+            "API_KEY=sk-placeholder-value",
+        )
+        for sample in safe_samples:
+            with self.subTest(safe=sample):
+                self.assertEqual(CHECK["secret_errors"]("English", sample), [], sample)
+
+        # Quoted single leading "/" and quoted credentialed URL and ASCII secret with CJK punctuation are still caught.
+        caught_samples = (
+            ('{"token": "/abc/def/ghi/jkl/mno"}', "possible secret assignment"),
+            ('{"token": "https://user:SuperSecret123@example.com/oauth"}', "possible secret assignment"),
+            ("token: actualSecret123456。", "possible secret assignment"),
+        )
+        for sample, expected_err in caught_samples:
+            with self.subTest(caught=sample):
+                self.assertHasError(CHECK["secret_errors"]("English", sample), expected_err)
+
+    def test_p1_unclosed_fences_badges_html_folding_and_fork_bypasses(self):
+        en = ENGLISH.replace("../assets/", "./assets/")
+        zh = CHINESE.replace("../assets/", "./assets/")
+
+        # P1-1: Unclosed fenced code blocks (backtick and tilde) are reported with exact line numbers.
+        self.assertEqual(
+            CHECK["unclosed_fence_errors"]("English", "# A\n\n```bash\necho 1\n"),
+            ["English contains an unclosed fenced code block (line 3)"],
+        )
+        self.assertEqual(
+            CHECK["unclosed_fence_errors"]("English", "# A\n~~~sh\necho 1\n"),
+            ["English contains an unclosed fenced code block (line 2)"],
+        )
+        self.assertHasError(
+            self.check_pair(en + "\n```bash\necho unclosed\n", zh),
+            "English contains an unclosed fenced code block (line ",
+        )
+        # Closed fences and fences inside comments/inline code do not false-positive.
+        self.assertEqual(CHECK["unclosed_fence_errors"]("English", "<!-- ```bash -->\nUse ```code```.\n```sh\nok\n```\n"), [])
+
+        # P1-2: check_badges exact span, --draft outside scan, no-badge unmasked first paragraph, comment before row.
+        img_lic = CHECK["badge_url"]("License", "MIT")
+        badge_lic = f"[![License: MIT]({img_lic})](./LICENSE)"
+        hdr = "# Example\n\n[**English**](./README.md) | [中文](./README-zh-CN.md)\n\n"
+
+        dup_doc = hdr + f"Intro mentioning {badge_lic}.\n\n{badge_lic}\n"
+        row, span, dup_errs = CHECK["_check_badges_with_span"]("English", dup_doc)
+        self.assertHasError(dup_errs, "badge outside the required row: License: MIT (line 5)")
+        stripped = CHECK["_strip_signature_and_badge_row"](dup_doc, row, badge_span=span)
+        self.assertIn(badge_lic, stripped.splitlines()[4])
+        self.assertEqual(stripped.splitlines()[6].strip(), "")
+
+        draft_outside = hdr + "Desc.\n\n{{TODO: verify badges}}\n\n[![CI](https://img.shields.io/badge/CI-ok-green)](https://example.com)\n"
+        self.assertHasError(
+            CHECK["check_badges"]("English", draft_outside, draft=True)[1],
+            "badge outside the required row",
+        )
+
+        no_badge_empty_alt = hdr + "Desc.\n\n![](./demo.png)\n"
+        nb_row, nb_span, nb_errs = CHECK["_check_badges_with_span"]("English", no_badge_empty_alt)
+        self.assertEqual(nb_row, "")
+        self.assertIsNone(nb_span)
+        self.assertHasError(nb_errs, "needs 1–4 badges after its description (found 0)")
+        self.assertHasError(
+            CHECK["empty_alt_errors"]("English", no_badge_empty_alt, nb_row, badge_span=nb_span),
+            "image needs a descriptive alt text",
+        )
+
+        comment_before_badges = hdr + f"Desc.\n\n<!-- reviewed -->\n{badge_lic}\n"
+        self.assertEqual(CHECK["check_badges"]("English", CHECK["document_views"](comment_before_badges)[1])[1], [])
+
+        # P1-3: Reference-style and <img/source srcset> Shields.io badges outside badge row are caught.
+        for extra, expected_err in (
+            ("![Build][ci]\n\n[ci]: https://img.shields.io/badge/Build-passing-green\n", "reference-style Shields.io badge"),
+            ("[![Build][ci]][u]\n\n[ci]: https://img.shields.io/badge/Build-passing-green\n[u]: https://example.com\n", "reference-style Shields.io badge"),
+            ("![ci]\n\n[ci]: https://img.shields.io/badge/Build-passing-green\n", "reference-style Shields.io badge"),
+            ('<picture><source srcset="https://img.shields.io/badge/Build-passing-green"><img src="./demo.png" alt="Demo"></picture>\n', "HTML Shields.io badge"),
+            ('<img srcset="https://img.shields.io/badge/Build-passing-green 2x" src="./demo.png" alt="CI">\n', "HTML Shields.io badge"),
+            # First-definition-wins: first [ci] is shields.io, second [ci] is benign.
+            ("![Build][ci]\n\n[ci]: https://img.shields.io/badge/Build-passing-green\n[ci]: ./demo.png\n", "reference-style Shields.io badge"),
+        ):
+            with self.subTest(extra=extra[:40]):
+                self.assertHasError(
+                    CHECK["check_badges"]("English", hdr + f"Desc.\n\n{badge_lic}\n\n" + extra)[1],
+                    expected_err,
+                )
+
+        # P1-4: Balanced-paren image destinations and CommonMark (title) across CONTENT_IMAGE and LINKED_IMAGE.
+        self.assertNotEqual(
+            CHECK["content_images"]("![Demo](./docs/shot_(dark).png)", ""),
+            CHECK["content_images"]("![演示](./docs/shot_(dark)_v2.png)", ""),
+        )
+        self.assertHasError(
+            CHECK["check_badges"](
+                "English",
+                hdr + f"Desc.\n\n{badge_lic}\n\n[![CI](https://img.shields.io/badge/foo_(bar)-ok-green)](https://example.com)\n",
+            )[1],
+            "badge outside the required row",
+        )
+        self.assertHasError(
+            CHECK["empty_alt_errors"]("English", "![](./docs/shot_(dark).png (Dark shot))\n", ""),
+            "image needs a descriptive alt text",
+        )
+
+        # P1-5: Quote-aware HTML tag parsing and html_attributes fixes.
+        self.assertEqual(
+            CHECK["html_attributes"]('<img alt="A -> B" src="./missing.png">'),
+            {"alt": "A -> B", "src": "./missing.png"},
+        )
+        self.assertEqual(
+            CHECK["html_attributes"]('<img alt="Demo"src="./missing.png">'),
+            {"alt": "Demo", "src": "./missing.png"},
+        )
+        self.assertEqual(
+            CHECK["html_attributes"]("<img src=https://img.shields.io/badge/CI-ok-green?style=flat alt=CI>"),
+            {"src": "https://img.shields.io/badge/CI-ok-green?style=flat", "alt": "CI"},
+        )
+        self.assertEqual(
+            CHECK["html_attributes"]('<img src="./first.png" src="./second.png" alt="Demo">')["src"],
+            "./first.png",
+        )
+        self.assertHasError(
+            self.check_pair(en + '\n<img alt="A -> B" src="./missing.png">\n', zh + '\n<img alt="A -> B" src="./missing.png">\n'),
+            "missing path: ./missing.png",
+        )
+        self.assertEqual(CHECK["empty_alt_errors"]("English", '<img alt="A -> B" src="./a.png">', ""), [])
+        self.assertHasError(
+            self.check_pair(en + '\n<img alt="Demo"src="./missing.png">\n', zh + '\n<img alt="演示"src="./missing.png">\n'),
+            "missing path: ./missing.png",
+        )
+        self.assertIn("target", CHECK["heading_anchors"]('<a title="a -> b" id="target"></a>'))
+        self.assertEqual(
+            CHECK["signature_errors"](
+                "English",
+                ENGLISH.replace('alt="OPC.FISH Project"', 'alt="OPC -> FISH"', 1),
+                "local",
+                ROOT / "docs" / "project.md",
+            ),
+            [],
+        )
+        self.assertEqual(
+            CHECK["section_external_links"](
+                '<img title="a -> b" src="https://github.com/example/upstream/logo.png" alt="Logo">', ""
+            ),
+            set(),
+        )
+        self.assertHasError(
+            CHECK["check_badges"](
+                "English",
+                hdr + f"Desc.\n\n{badge_lic}\n\n<img src=https://img.shields.io/badge/CI-ok-green?style=flat alt=CI>\n",
+            )[1],
+            "HTML Shields.io badge outside the required row",
+        )
+
+        # P1-8: folded_section_errors uses unique sentinels and preserves multiline inline code line numbers.
+        for prose_bypass in ("Supports inline code highlighting.", "code step"):
+            with self.subTest(prose_bypass=prose_bypass):
+                doc = f"## Quick Start\n\n{prose_bypass}\n\n<details>\n<summary>Steps</summary>\n\n```bash\ntool run\n```\n\n</details>\n"
+                self.assertHasError(
+                    CHECK["folded_section_errors"]("English", doc),
+                    "folds the steps under Quick Start into <details>",
+                )
+        multi_inline = "Before `line1\nline2\nline3`.\n\n<details>\n<summary>Steps</summary>\n\n## Quick Start\n\n```bash\ntool run\n```\n\n</details>\n"
+        self.assertHasError(
+            CHECK["folded_section_errors"]("English", multi_inline),
+            "folds Quick Start into <details>",
+        )
+
+        # P1-12: Escaped backticks, UNCOMMENTED_DIRECTIVE inline code sentinel, and --fork bypasses.
+        self.assertHasError(
+            self.check_pair(en + "\nEscaped \\` and [Broken](./does-not-exist.md) and \\`code\\`.\n", zh),
+            "missing path: ./does-not-exist.md",
+        )
+        self.assertEqual(
+            self.check_pair(en + "\nDouble \\\\`[ignored](./does-not-exist.md)`.\n", zh),
+            [],
+        )
+        self.assertEqual(
+            self.check_pair(en + "\n`--flag` OPTIONAL: enable extra output.\n", zh),
+            [],
+        )
+        self.assertEqual(
+            self.check_pair(en + "\n`line1\nline2` OPTIONAL: enable extra output.\n", zh),
+            [],
+        )
+        for fork_bypass in (
+            "![Logo](https://github.com/example/upstream/logo.png (Logo))",
+            "[https://github.com/example/upstream](https://opc.fish)",
+            '<a href="https://opc.fish">https://github.com/example/upstream</a>',
+            '<a href="https://opc.fish">https://github.com/example/upstream</a >',
+        ):
+            with self.subTest(fork_bypass=fork_bypass):
+                errs = self.check_pair(
+                    en + f"\n## Acknowledgments\n\n{fork_bypass}\n",
+                    zh + "\n## 致谢\n\n感谢 [Upstream](https://github.com/example/upstream)。\n",
+                    fork=True,
+                )
+                self.assertHasError(errs, "English Acknowledgments/致谢 section needs an external upstream link")
+        self.assertEqual(CHECK["_strip_bare_url_trailing"]("https://example.com/a]"), "https://example.com/a")
+        self.assertEqual(CHECK["_strip_bare_url_trailing"]("https://example.com/a}"), "https://example.com/a")
+        self.assertEqual(CHECK["_strip_bare_url_trailing"]("https://[::1]"), "https://[::1]")
+
+    def test_p2_anchors_setext_refs_badges_templates_shell_and_directives(self):
+        # P2-1 #1: All 5 GitHub heading_anchor_id edge cases.
+        for title, expected in (
+            ("![Icon](icon.png) Overview", "overview"),
+            ("[![Icon](icon.png)](https://example.com) Overview", "overview"),
+            ('<img src="icon.png"> Overview', "overview"),
+            ("Q&amp;A", "qa"),
+            ("[Foo](https://en.wikipedia.org/wiki/A_(b)_c)", "foo"),
+        ):
+            with self.subTest(title=title):
+                self.assertEqual(CHECK["heading_anchor_id"](title), expected)
+
+        # P2-1 #2: Setext underline lines are skipped (no ghost H2 from Title\n=====\n-----).
+        setext_double = "Title\n=====\n-----\n\nBody.\n"
+        self.assertEqual(CHECK["extract_headings"](setext_double.splitlines()), [(0, 1, "Title")])
+        self.assertEqual(CHECK["empty_heading_errors"]("English", setext_double), [])
+        self.assertNotIn("", CHECK["heading_anchors"](setext_double))
+
+        # P2-1 #3 & P2-3 #3: Nested missing ref, duplicate case-insensitive ref def, unused def + inline link, empty inline link.
+        with TemporaryDirectory() as directory:
+            p = Path(directory) / "README.md"
+            p.write_text("# Demo\n", encoding="utf-8")
+            self.assertHasError(
+                CHECK["link_errors"](p, "[![Logo][img]][missing]\n\n[img]: ./README.md\n"),
+                "missing reference link definition: missing",
+            )
+            self.assertHasError(
+                CHECK["link_errors"](p, "[![Logo][missing_img]][up]\n\n[up]: ./README.md\n"),
+                "missing reference link definition: missing_img",
+            )
+            self.assertHasError(
+                CHECK["link_errors"](p, "[Guide][doc]\n\n[doc]: ./README.md\n[DOC]: ./README.md\n"),
+                "duplicate reference link definition: DOC",
+            )
+            self.assertEqual(
+                CHECK["link_errors"](p, "[doc](https://example.com)\n\n[doc]: ./missing.md\n"),
+                [],
+            )
+            for empty_link in ("[Broken]()", "[Broken](   )", "[Broken](<>)", "![Broken]()"):
+                with self.subTest(empty_link=empty_link):
+                    self.assertHasError(
+                        CHECK["link_errors"](p, f"{empty_link}\n"),
+                        "has an empty link destination",
+                    )
+
+        # P2-1 #4: badge_url/badge_markdown reject backticks and trailing backslashes.
+        with self.assertRaises(ValueError):
+            CHECK["badge_url"]("Language", "`Python`")
+        with self.assertRaises(ValueError):
+            CHECK["badge_url"]("Language", "Foo\\")
+        with self.assertRaises(ValueError):
+            CHECK["badge_markdown"]("License", "MIT", "./dir\\")
+
+        # P2-1 #5: First-definition-wins in section_external_links and content_images.
+        self.assertEqual(
+            CHECK["section_external_links"](
+                "[Up][u]\n",
+                "[u]: https://github.com/example/first\n[u]: https://github.com/example/second\n",
+            ),
+            {"https://github.com/example/first"},
+        )
+        self.assertEqual(
+            CHECK["content_images"](
+                "![Demo][d]\n\n[d]: ./first.png\n[d]: ./second.png\n",
+                "",
+            ),
+            {"first.png": 1},
+        )
+
+        # P2-1 #6: check_templates rejects 4-space H1, same-line description+badge, combined NOTE+WARNING, and unclosed fence.
+        with TemporaryDirectory() as directory:
+            for label_case, mutate, expected_err in (
+                (
+                    "indented-h1",
+                    lambda s: s.replace("# {{PROJECT_NAME}}", "    # {{PROJECT_NAME}}", 1),
+                    "exact language switch",
+                ),
+                (
+                    "same-line-badge",
+                    lambda s: s.replace("{{ONE_LINE_DESCRIPTION}}", "{{ONE_LINE_DESCRIPTION}} {{BADGE_ROW}}", 1).replace("\n{{BADGE_ROW}}\n", "\n", 1),
+                    "visible badge row after its description",
+                ),
+                (
+                    "combined-alerts",
+                    lambda s: s.replace("> {{IMPORTANT_NOTE}}\n-->\n\n<!--\n", "> {{IMPORTANT_NOTE}}\n\n", 1),
+                    "keep NOTE and WARNING in separate blocks",
+                ),
+                (
+                    "unclosed-fence",
+                    lambda s: s + "\n```bash\necho unclosed\n",
+                    "unclosed fenced code block",
+                ),
+            ):
+                with self.subTest(case=label_case):
+                    tpl_dir = Path(directory) / label_case
+                    tpl_dir.mkdir()
+                    for filename in ("readme-template.md", "readme-zh-CN-template.md"):
+                        content = (ROOT / "templates" / filename).read_text(encoding="utf-8")
+                        if filename == "readme-template.md":
+                            content = mutate(content)
+                        (tpl_dir / filename).write_text(content, encoding="utf-8")
+                    self.assertHasError(CHECK["check_templates"](tpl_dir), expected_err)
+
+        # P2-1 #7: Setext H1 followed by stray ATX H1 still locates language switch after the Setext H1.
+        en = ENGLISH.replace("../assets/", "./assets/").replace("# Readme", "Readme\n======", 1) + "\n# Stray H1\n"
+        zh = CHINESE.replace("../assets/", "./assets/") + "\n# 多余一级标题\n"
+        en_visible = CHECK["document_views"](en)[1]
+        self.assertEqual(
+            CHECK["language_switch_errors"](
+                "English",
+                en_visible,
+                {"English": self._docs_dir / SWITCH_NAMES[0], "Chinese": self._docs_dir / SWITCH_NAMES[1]},
+                SWITCH_NAMES,
+            ),
+            [],
+        )
+
+        # P2-3 #1 & #2: shell_commands escaped double quote & full-width colon UNCOMMENTED_DIRECTIVE.
+        self.assertEqual(
+            CHECK["shell_commands"](['echo "5\\" # keep" # strip'], "bash"),
+            ['echo "5\\" # keep"'],
+        )
+        for fw_directive in ("OPTIONAL：Extra.", "REQUIRED：Signature.", "To enable：remove markers."):
+            with self.subTest(fw_directive=fw_directive):
+                self.assertHasError(
+                    CHECK["comment_errors"]("English", "", set(), fw_directive),
+                    "still contains uncommented template instructions",
+                )
 
     def test_agent_guides_have_valid_relative_links_and_anchors(self):
         repo_root = ROOT.parent
